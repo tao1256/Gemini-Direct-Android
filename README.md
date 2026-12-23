@@ -4,9 +4,9 @@
 
 # Gemini Direct for Android
 
-**无需谷歌框架 · 无需 Google 会员（免费可用，有会员可用更好模型） · 官方原版无魔改不封号 · 无需手动开代理，一次配好直接点开秒用 · 使用小组件可 0 延迟与 Gemini 对话**
+**无需谷歌框架 · 无需 Google 会员（免费可用，有会员可用更好模型） · 官方原版无魔改不封号 · 无需手动开代理，一次配好直接点开秒用 · 使用小组件可 0 延迟与 Gemini 对话 · 可一键唤醒 MCP，网页端也可以操控电脑**
 
-*No GMS Required · Free Google Account Ready (Pro/Ultra unlocks stronger models) · Official Unmodified Gemini (Ban-Safe) · Configure Once, Tap & Go · Zero-Latency Gemini Chat via Home Widget*
+*No GMS Required · Free Google Account Ready (Pro/Ultra unlocks stronger models) · Official Unmodified Gemini (Ban-Safe) · Configure Once, Tap & Go · Zero-Latency Gemini Chat via Home Widget · One-Tap MCP Wake-Up to Control Your PC from Web Gemini*
 
 <p>
   <a href="https://github.com/tao1256/Gemini-Direct-Android/releases/latest">
@@ -50,7 +50,7 @@
 - ✅ **使用小组件可 0 延迟与 Gemini 对话**：主屏点开极光小组件开始打字或选图时，后台已无感静默拉起内置核心、预热 Chromium 并将 `gemini.google.com` 主页提前加载就绪，手指点「发送」瞬间接管直发，真正做到 **0 延迟对话**；中途取消 10 秒自动销毁释放，零后台偷电。
 - ✅ **应用内代理直连检查 & 一键下载更新**：检查更新与下载 GitHub Release 安装包全程自动走内置代理并强校验 SHA-256，免开 Clash 也能一键下载覆盖升级。
 - ✅ **高清防糊大图秒传**：自动优化 `> 450 KB` 的大照片与长截图（普通照片 2560px / 长截图短边保护 1440px 防压扁文字 / 32-bit 零色带 / JPEG 88），6–10 MB 原图缩至 300–600 KB 提速 **10 倍**，文档与视频原样发送，设置内可一键开关。
-- ✅ **一键挂载自定义 `@MCP` 远程控电脑**：设置里填入你的 MCP 连接器名称（如 `我的电脑`、`助手`），点输入框左上角或小组件电脑图标 💻 即可秒挂对应 `@名称`，附保姆级 [MCP 连接教程](docs/MCP_GUIDE.md)。
+- ✅ **可一键唤醒 MCP，网页端也可以操控电脑**：设置里填入你的 MCP 连接器名称（如 `我的电脑`、`助手`），点输入框左上角或小组件电脑图标 💻 即可一键唤醒对应 `@名称`，直接在官方网页端远程读写电脑文件、运行本地工具，附保姆级 [MCP 连接教程](docs/MCP_GUIDE.md)。
 
 ---
 
