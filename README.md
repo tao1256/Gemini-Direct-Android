@@ -38,6 +38,10 @@
 
 **[📥 下载最新版 APK (v6.1.2)](https://github.com/tao1256/Gemini-Direct-Android/releases/latest)** · **[✨ 核心亮点](#-核心功能)** · **[⚡ 3 步上手](#-3-步快速上手)** · **[💻 手机连电脑 MCP](docs/MCP_GUIDE.md)** · **[🛡️ 安全红线](#-安全与隐私红线)** · **[📋 更新日志](CHANGELOG.md)**
 
+<br>
+
+<img src="docs/media/hero-preview.gif" width="760" alt="Gemini Direct 核心功能演示">
+
 </div>
 
 ---

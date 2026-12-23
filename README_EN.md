@@ -36,6 +36,10 @@
 
 **[📥 Download Latest APK (v6.1.2)](https://github.com/tao1256/Gemini-Direct-Android/releases/latest)** · **[✨ Key Features](#-key-features)** · **[⚡ 3-Step Quick Start](#-3-step-quick-start)** · **[💻 Mobile-to-PC MCP](docs/MCP_GUIDE.md)** · **[🛡️ Security](#-security--privacy)** · **[📋 Changelog](CHANGELOG.md)**
 
+<br>
+
+<img src="docs/media/hero-preview.gif" width="760" alt="Gemini Direct Feature Preview">
+
 </div>
 
 ---
