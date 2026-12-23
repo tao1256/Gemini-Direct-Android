@@ -1,6 +1,10 @@
 package com.webmini.app.webview
 
 import android.content.Context
+import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
+import android.content.pm.Signature
+import android.os.Build
 import android.util.Log
 import com.webmini.app.EmbeddedProxyManager
 import com.webmini.app.SiteConfig
@@ -134,6 +138,13 @@ object UpdateChecker {
                             }
                         }
 
+                        val sigErr = verifyApkPackageAndSignature(appCtx, tmpFile)
+                        if (sigErr != null) {
+                            runCatching { tmpFile.delete() }
+                            onComplete(null, sigErr)
+                            return@thread
+                        }
+
                         if (targetFile.exists()) targetFile.delete()
                         if (!tmpFile.renameTo(targetFile)) {
                             tmpFile.copyTo(targetFile, overwrite = true)
@@ -181,20 +192,47 @@ object UpdateChecker {
     }
 
     private fun downloadJson(proxy: Proxy): String {
-        val conn = URL(REPO_API).openConnection(proxy) as HttpURLConnection
-        try {
-            conn.setRequestProperty("Accept", "application/vnd.github+json")
-            conn.setRequestProperty("User-Agent", USER_AGENT)
-            conn.connectTimeout = 15_000
-            conn.readTimeout = 20_000
-            val code = conn.responseCode
-            if (code !in 200..299) {
-                throw IllegalStateException("GitHub API HTTP $code")
+        var currentUri = URI(REPO_API)
+        for (hop in 0..MAX_REDIRECTS) {
+            requireAllowedGitHubUrl(currentUri)
+            val conn = URL(currentUri.toASCIIString()).openConnection(proxy) as HttpURLConnection
+            try {
+                conn.instanceFollowRedirects = false
+                conn.setRequestProperty("Accept", "application/vnd.github+json")
+                conn.setRequestProperty("User-Agent", USER_AGENT)
+                conn.connectTimeout = 15_000
+                conn.readTimeout = 20_000
+                val code = conn.responseCode
+                if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                    val loc = conn.getHeaderField("Location")?.trim()
+                    if (loc.isNullOrEmpty()) throw IllegalStateException("GitHub API 重定向地址为空（HTTP $code）")
+                    if (hop == MAX_REDIRECTS) throw IllegalStateException("GitHub API 重定向次数过多")
+                    currentUri = currentUri.resolve(loc)
+                    continue
+                }
+                if (code !in 200..299) {
+                    throw IllegalStateException("GitHub API HTTP $code")
+                }
+                conn.inputStream.use { input ->
+                    val out = java.io.ByteArrayOutputStream()
+                    val buf = ByteArray(8 * 1024)
+                    var total = 0
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n <= 0) break
+                        total += n
+                        if (total > 1024 * 1024) {
+                            throw IllegalStateException("GitHub API 响应体积超限（>1MB）")
+                        }
+                        out.write(buf, 0, n)
+                    }
+                    return out.toString("UTF-8")
+                }
+            } finally {
+                conn.disconnect()
             }
-            return conn.inputStream.bufferedReader().use { it.readText() }
-        } finally {
-            conn.disconnect()
         }
+        throw IllegalStateException("GitHub API 重定向次数过多")
     }
 
     private fun downloadStreamed(
@@ -292,6 +330,63 @@ object UpdateChecker {
             }
         }
         return md.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    /**
+     * Always verifies that the downloaded APK belongs to this app's packageName and is signed
+     * with the same signing certificate as the currently installed APK — even if GitHub's API
+     * response omits the optional asset SHA-256 digest.
+     */
+    @Suppress("DEPRECATION")
+    private fun verifyApkPackageAndSignature(appCtx: Context, apkFile: File): String? {
+        return try {
+            val pm = appCtx.packageManager
+            val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                PackageManager.GET_SIGNING_CERTIFICATES
+            } else {
+                PackageManager.GET_SIGNATURES
+            }
+            val archiveInfo = pm.getPackageArchiveInfo(apkFile.absolutePath, flags)
+                ?: return "安装包解析失败或已损坏，已中止安装"
+            if (archiveInfo.packageName != appCtx.packageName) {
+                return "安装包应用标识不匹配（${archiveInfo.packageName}），已中止安装"
+            }
+            val installedInfo = pm.getPackageInfo(appCtx.packageName, flags)
+            val installedCerts = extractSignerDigests(installedInfo)
+            val archiveCerts = extractSignerDigests(archiveInfo)
+            if (installedCerts.isEmpty() || archiveCerts.isEmpty()) {
+                return "无法校验安装包签名证书，已中止安装"
+            }
+            if (installedCerts.intersect(archiveCerts).isEmpty()) {
+                return "安装包签名证书与当前应用不一致，已中止安装"
+            }
+            null
+        } catch (t: Throwable) {
+            Log.w(TAG, "verifyApkPackageAndSignature failed", t)
+            "安装包签名校验失败，已中止安装"
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun extractSignerDigests(info: PackageInfo): Set<String> {
+        val sigs: List<Signature> = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val si = info.signingInfo
+            if (si == null) {
+                emptyList()
+            } else {
+                buildList {
+                    si.apkContentsSigners?.let { addAll(it) }
+                    si.signingCertificateHistory?.let { addAll(it) }
+                }
+            }
+        } else {
+            info.signatures?.toList().orEmpty()
+        }
+        if (sigs.isEmpty()) return emptySet()
+        return sigs.map { sig ->
+            val md = MessageDigest.getInstance("SHA-256")
+            md.digest(sig.toByteArray()).joinToString("") { "%02x".format(it) }
+        }.toSet()
     }
 
     private fun resolveAsset(release: JSONObject): ReleaseAssetInfo {

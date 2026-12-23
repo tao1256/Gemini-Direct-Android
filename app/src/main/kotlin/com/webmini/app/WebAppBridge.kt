@@ -39,10 +39,24 @@ internal class WebAppBridge(
     @Volatile
     private var trustRevoked = false
 
+    /** Thread-safe allowlist state for the host WebView (used by JavaBridge background threads like onBlobChunk). */
+    @Volatile
+    private var hostOriginAllowed = true
+
+    @Volatile
+    private var lastPrintAtMs = 0L
+
     /** Called from the popup's onPageStarted once its top frame is on a foreign origin. */
     fun revokeTrust() {
         trustRevoked = true
+        hostOriginAllowed = false
         debugLog("bridge trust revoked for ${hostWebView.url}")
+    }
+
+    /** Updates thread-safe host allowlist state from onPageStarted (UI thread) for popups. */
+    fun updateHostOrigin(url: String?) {
+        val allowed = !trustRevoked && (isAllowedPageUrl(url) || (hostWebView !== activity.webViewOrNull && isBlankShellUrl(url)))
+        hostOriginAllowed = allowed
     }
 
     private fun hostAllowed(): Boolean = try {
@@ -68,7 +82,7 @@ internal class WebAppBridge(
     fun pageReady() {
         // hostAllowed() reads WebView state, which belongs to the UI thread.
         activity.runOnUiThread {
-            if (hostAllowed()) {
+            if (hostWebView === activity.webViewOrNull && hostAllowed()) {
                 activity.loadingScreen.onDomReady()
                 if (activity.isBackgroundNotifyEnabled() || activity.isQuickAskBannerEnabled()) {
                     LocalNotifier.requestPermissionIfNeeded(activity, force = false)
@@ -173,8 +187,8 @@ internal class WebAppBridge(
         total: Int,
         data: String?,
     ) {
-        // Fast-fail on JavaBridge thread before allocating IO work.
-        if (trustRevoked) return
+        // Fast-fail on JavaBridge thread before allocating IO work (applies to both main WebView and popups).
+        if (trustRevoked || !hostOriginAllowed) return
         if (hostWebView === activity.webViewOrNull && !activity.isMainFrameAllowed) return
         if (index == 0) activity.downloads.markBridgeSaveActive()
 
@@ -223,6 +237,10 @@ internal class WebAppBridge(
      */
     @JavascriptInterface
     fun onPrintRequested() {
+        if (trustRevoked || !hostOriginAllowed) return
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - lastPrintAtMs < PRINT_COOLDOWN_MS) return
+        lastPrintAtMs = now
         activity.runOnUiThread { if (hostAllowed()) activity.pagePrint.print(hostWebView) }
     }
 
@@ -248,6 +266,7 @@ internal class WebAppBridge(
         private const val MAX_MIME_LENGTH = 64
         private const val MAX_SHARE_FILE_DATA_URL_CHARS = 32 * 1024 * 1024
         private const val SHARE_FILE_COOLDOWN_MS = 800L
+        private const val PRINT_COOLDOWN_MS = 1_500L
         private const val MAX_PRINT_HTML_BYTES = 16L * 1024 * 1024
         private val MIME_SHAPE = Regex("[\\w.+-]+/[\\w.+-]+")
 

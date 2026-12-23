@@ -12,6 +12,8 @@ import android.webkit.WebView
 import androidx.core.app.ActivityCompat
 import androidx.core.content.FileProvider
 import java.io.File
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Answers the site's file-input requests (onShowFileChooser) for the main
@@ -21,8 +23,8 @@ import java.io.File
 internal class FileChooser(private val activity: MainActivity) {
 
     private var callback: ValueCallback<Array<Uri>>? = null
-    private var inFlightCallback: ValueCallback<Array<Uri>>? = null
-    private var sessionToken: Long = 0L
+    private val inFlightCallback = AtomicReference<ValueCallback<Array<Uri>>?>(null)
+    private val sessionToken = AtomicLong(0L)
     private var pendingCameraUri: Uri? = null
     private var pendingCameraFile: File? = null
 
@@ -31,9 +33,8 @@ internal class FileChooser(private val activity: MainActivity) {
 
     /** Returns true: the request is always taken, even if it ends up cancelled. */
     fun open(source: WebView, newCallback: ValueCallback<Array<Uri>>): Boolean {
-        sessionToken++
-        inFlightCallback?.onReceiveValue(null)
-        inFlightCallback = null
+        sessionToken.incrementAndGet()
+        inFlightCallback.getAndSet(null)?.onReceiveValue(null)
         callback?.onReceiveValue(null)
         callback = newCallback
 
@@ -162,17 +163,32 @@ internal class FileChooser(private val activity: MainActivity) {
             finish(results)
             return true
         }
-        val myToken = ++sessionToken
+        val myToken = sessionToken.incrementAndGet()
+        val tokenRef = sessionToken
+        val inFlightRef = inFlightCallback
         val pendingCallback = callback
         callback = null
-        inFlightCallback = pendingCallback
+        inFlightRef.set(pendingCallback)
         val appCtx = activity.applicationContext
         val activityRef = java.lang.ref.WeakReference(activity)
-        kotlin.concurrent.thread(name = "chooser-img-compress", isDaemon = true) {
+        kotlin.concurrent.thread(name = "chooser-media-compress", isDaemon = true) {
             val optimized = try {
                 Array(results.size) { i ->
-                    if (myToken != sessionToken) results[i]
-                    else ImageCompressor.compressUriIfNeeded(appCtx, results[i])
+                    if (myToken != tokenRef.get()) {
+                        results[i]
+                    } else {
+                        val afterImg = ImageCompressor.compressUriIfNeeded(appCtx, results[i])
+                        if (afterImg !== results[i] || myToken != tokenRef.get()) {
+                            afterImg
+                        } else {
+                            val afterVid = VideoCompressor.compressUriIfNeeded(appCtx, results[i]) { myToken != tokenRef.get() }
+                            if (afterVid !== results[i] || myToken != tokenRef.get()) {
+                                afterVid
+                            } else {
+                                OfficeCompressor.compressUriIfNeeded(appCtx, results[i]) { myToken != tokenRef.get() }
+                            }
+                        }
+                    }
                 }
             } catch (t: Throwable) {
                 Log.w(TAG, "FileChooser compression failed; returning original URIs", t)
@@ -181,8 +197,7 @@ internal class FileChooser(private val activity: MainActivity) {
             val act = activityRef.get()
             if (act != null && !act.isFinishing && !act.isDestroyed) {
                 act.runOnUiThread {
-                    if (myToken == sessionToken && inFlightCallback === pendingCallback) {
-                        inFlightCallback = null
+                    if (myToken == tokenRef.get() && inFlightRef.compareAndSet(pendingCallback, null)) {
                         if (!act.isFinishing && !act.isDestroyed) {
                             pendingCallback?.onReceiveValue(optimized)
                         } else {
@@ -203,12 +218,16 @@ internal class FileChooser(private val activity: MainActivity) {
         if (callback != null) launch(includeCamera = granted)
     }
 
-    /** Drops any pending or in-flight callback without answering it (activity teardown). */
+    /** Drops any pending or in-flight callback cleanly (activity teardown). */
     fun release() {
-        sessionToken++
-        inFlightCallback?.onReceiveValue(null)
-        inFlightCallback = null
+        sessionToken.incrementAndGet()
+        val inFlight = inFlightCallback.getAndSet(null)
+        val pending = callback
         callback = null
+        inFlight?.onReceiveValue(null)
+        if (pending != null && pending !== inFlight) {
+            pending.onReceiveValue(null)
+        }
     }
 
     private fun finish(results: Array<Uri>?) {

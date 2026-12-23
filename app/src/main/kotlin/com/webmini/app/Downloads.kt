@@ -134,8 +134,13 @@ internal class Downloads(private val activity: MainActivity) {
         onHandled: (() -> Unit)?,
     ) {
         if (url.isNullOrEmpty()) return
-        // A data: URL is the whole payload, so only its start goes to the log.
-        Log.i(TAG, "Download requested: ${url.take(LOG_URL_CHARS)} (mime: $mimeType)")
+        // Log only scheme/host — never log query strings or signed download tokens.
+        val safeUrlDesc = runCatching {
+            val u = Uri.parse(url)
+            val scheme = u.scheme?.lowercase(Locale.ROOT).orEmpty()
+            if (scheme == "http" || scheme == "https") "$scheme://${u.host.orEmpty()}" else "$scheme:"
+        }.getOrDefault("unknown")
+        Log.i(TAG, "Download requested: $safeUrlDesc (mime: $mimeType)")
         when {
             url.startsWith("data:") -> {
                 handleBlobDownload(FileNames.fromDownload(url, contentDisposition, mimeType), url)
@@ -270,6 +275,11 @@ internal class Downloads(private val activity: MainActivity) {
      */
     fun handleBlobDownload(name: String?, dataUrl: String?, announceStart: Boolean = true) {
         if (dataUrl == null || !dataUrl.startsWith("data:")) return
+        if (dataUrl.length > MAX_DATA_URL_CHARS) {
+            Log.w(TAG, "data URL exceeds ${MAX_DATA_URL_CHARS} chars; rejecting to prevent OOM")
+            toast("文件过大，无法通过 data 链接直接保存", long = true)
+            return
+        }
         val comma = dataUrl.indexOf(',')
         if (comma < 0) return
 
@@ -376,9 +386,9 @@ internal class Downloads(private val activity: MainActivity) {
                 }
                 folder.scanLegacy(result.legacyFile, mime)
                 toast(activity.getString(R.string.download_saved, fileName), long = true)
-            } catch (e: Exception) {
-                Log.e(TAG, "saving blob failed", e)
-                toast("下载失败：${e.message}", long = true)
+            } catch (t: Throwable) {
+                Log.e(TAG, "saving blob failed", t)
+                toast("下载失败：${t.message ?: t.javaClass.simpleName}", long = true)
             }
         }
     }
@@ -569,7 +579,7 @@ internal class Downloads(private val activity: MainActivity) {
         const val READ_TIMEOUT_MS = 60_000
         const val MAX_REDIRECT_HOPS = 5
         val REDIRECT_CODES = intArrayOf(301, 302, 303, 307, 308)
-        const val LOG_URL_CHARS = 100
+        const val MAX_DATA_URL_CHARS = 32 * 1024 * 1024
         const val COPY_BUFFER_BYTES = 65_536
         val REPLACEABLE_EXTENSIONS = setOf(
             "bin", "tmp", "dat", "txt", "html", "htm", "json", "csv", "md",

@@ -14,7 +14,13 @@ import androidx.webkit.WebViewFeature
 /** Opens [url] in the user's default browser, or shows a toast if nothing can handle it. */
 internal fun Context.openInBrowser(url: String) {
     try {
-        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        val parsed = Uri.parse(url)
+        val scheme = parsed.scheme?.lowercase(java.util.Locale.ROOT)
+        if (scheme !in setOf("http", "https", "mailto", "tel", "sms", "geo", "market")) {
+            Log.w(TAG, "openInBrowser blocked unsupported scheme: $scheme")
+            return
+        }
+        startActivity(Intent(Intent.ACTION_VIEW, parsed).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     } catch (e: Exception) {
         Toast.makeText(this, "No browser available", Toast.LENGTH_SHORT).show()
     }

@@ -303,12 +303,15 @@ class SettingsActivity : Activity() {
         setProxyImportControlsEnabled(false)
         embeddedProxyStatus.text = "正在拉取订阅并解析节点…"
         val appCtx = applicationContext
+        val activityRef = java.lang.ref.WeakReference(this)
         kotlin.concurrent.thread(name = "import-proxy-sub-url", isDaemon = true) {
             val res = ProxySubscriptionFetcher.importFromUrl(appCtx, url)
-            runOnUiThread {
-                if (isFinishing || isDestroyed) return@runOnUiThread
-                setProxyImportControlsEnabled(true)
-                handleProxyImportResult(appCtx, res)
+            val act = activityRef.get() ?: return@thread
+            act.runOnUiThread {
+                val live = activityRef.get() ?: return@runOnUiThread
+                if (live.isFinishing || live.isDestroyed) return@runOnUiThread
+                live.setProxyImportControlsEnabled(true)
+                live.handleProxyImportResult(appCtx, res)
             }
         }
     }
@@ -335,12 +338,15 @@ class SettingsActivity : Activity() {
             setProxyImportControlsEnabled(false)
             embeddedProxyStatus.text = "正在解析并启动内置核心…"
             val appCtx = applicationContext
+            val activityRef = java.lang.ref.WeakReference(this)
             kotlin.concurrent.thread(name = "import-proxy-yaml", isDaemon = true) {
                 val res = EmbeddedProxyConfig.importFromUri(appCtx, uri)
-                runOnUiThread {
-                    if (isFinishing || isDestroyed) return@runOnUiThread
-                    setProxyImportControlsEnabled(true)
-                    handleProxyImportResult(appCtx, res)
+                val act = activityRef.get() ?: return@thread
+                act.runOnUiThread {
+                    val live = activityRef.get() ?: return@runOnUiThread
+                    if (live.isFinishing || live.isDestroyed) return@runOnUiThread
+                    live.setProxyImportControlsEnabled(true)
+                    live.handleProxyImportResult(appCtx, res)
                 }
             }
         }
@@ -519,11 +525,15 @@ class SettingsActivity : Activity() {
     private fun checkForUpdates() {
         updateStatus.setText(R.string.update_checking)
         checkUpdateButton.isEnabled = false
+        val activityRef = java.lang.ref.WeakReference(this)
+        val currentVersion = appVersion
         val runCheck = {
-            UpdateChecker.checkForUpdates(appVersion) { updateAvailable, latestVersion, asset, errorMessage ->
-                runOnUiThread {
-                    if (isFinishing || isDestroyed) return@runOnUiThread
-                    showUpdateResult(updateAvailable, latestVersion, asset, errorMessage)
+            UpdateChecker.checkForUpdates(currentVersion) { updateAvailable, latestVersion, asset, errorMessage ->
+                val act = activityRef.get() ?: return@checkForUpdates
+                act.runOnUiThread {
+                    val live = activityRef.get() ?: return@runOnUiThread
+                    if (live.isFinishing || live.isDestroyed) return@runOnUiThread
+                    live.showUpdateResult(updateAvailable, latestVersion, asset, errorMessage)
                 }
             }
         }
@@ -532,10 +542,12 @@ class SettingsActivity : Activity() {
         if (EmbeddedProxyManager.shouldUseEmbedded(this) && !EmbeddedProxyManager.isRunning()) {
             updateStatus.text = "正在启动内置代理以连接 GitHub…"
             EmbeddedProxyManager.ensureStarted(applicationContext, applyToWebView = false) {
-                runOnUiThread {
-                    if (isFinishing || isDestroyed) return@runOnUiThread
-                    refreshEmbeddedProxyUi()
-                    updateStatus.setText(R.string.update_checking)
+                val act = activityRef.get() ?: return@ensureStarted
+                act.runOnUiThread {
+                    val live = activityRef.get() ?: return@runOnUiThread
+                    if (live.isFinishing || live.isDestroyed) return@runOnUiThread
+                    live.refreshEmbeddedProxyUi()
+                    live.updateStatus.setText(R.string.update_checking)
                     runCheck()
                 }
             }
@@ -559,20 +571,15 @@ class SettingsActivity : Activity() {
                 updateStatus.text = getString(R.string.update_available, latestVersion)
                 val builder = MaterialAlertDialogBuilder(this)
                     .setTitle("发现新版本 v$latestVersion")
-                    .setMessage("GitHub 已有最新版 v$latestVersion，覆盖安装可保留登录态与代理配置。将通过内置代理高速下载。")
-                    .setNegativeButton("稍后", null)
-                if (asset.isDirectApk) {
-                    builder.setPositiveButton("代理直下安装") { _, _ ->
-                        startInAppApkDownload(asset, latestVersion)
+                    .setMessage("GitHub 已有最新版 v$latestVersion，覆盖安装可保留登录态与代理配置。")
+                    .setNegativeButton("关闭", null)
+                    .setPositiveButton("更新") { _, _ ->
+                        if (asset.isDirectApk) {
+                            startInAppApkDownload(asset, latestVersion)
+                        } else {
+                            openInBrowser(asset.pageUrl)
+                        }
                     }
-                    builder.setNeutralButton("浏览器打开") { _, _ ->
-                        openInBrowser(asset.pageUrl)
-                    }
-                } else {
-                    builder.setPositiveButton("打开下载页") { _, _ ->
-                        openInBrowser(asset.pageUrl)
-                    }
-                }
                 builder.show()
             }
         }
@@ -583,47 +590,67 @@ class SettingsActivity : Activity() {
         checkUpdateButton.isEnabled = false
         EmbeddedProxyManager.cancelIdleStop()
         updateStatus.text = "正在通过内置代理下载 v$latestVersion（0%）…"
+        val appCtx = applicationContext
+        val activityRef = java.lang.ref.WeakReference(this)
         val beginDownload = {
             UpdateChecker.downloadApkViaProxy(
-                context = applicationContext,
+                context = appCtx,
                 asset = asset,
                 versionLabel = latestVersion,
                 onProgress = { pct ->
-                    runOnUiThread {
-                        if (!isFinishing && !isDestroyed) {
-                            updateStatus.text = "正在通过内置代理下载 v$latestVersion（$pct%）…"
+                    val act = activityRef.get() ?: return@downloadApkViaProxy
+                    act.runOnUiThread {
+                        val live = activityRef.get() ?: return@runOnUiThread
+                        if (!live.isFinishing && !live.isDestroyed) {
+                            live.updateStatus.text = "正在通过内置代理下载 v$latestVersion（$pct%）…"
                         }
                     }
                 },
                 onComplete = { apkFile, err ->
-                    runOnUiThread {
-                        updateDownloadInProgress = false
-                        if (!isResumedNow && !MainActivity.isCurrentlyForeground() && EmbeddedProxyManager.isRunning()) {
+                    val act = activityRef.get()
+                    if (act == null) {
+                        if (!MainActivity.isCurrentlyForeground() && EmbeddedProxyManager.isRunning()) {
                             EmbeddedProxyManager.scheduleIdleStop(15_000L)
                         }
-                        if (isFinishing || isDestroyed) return@runOnUiThread
-                        checkUpdateButton.isEnabled = true
+                        return@downloadApkViaProxy
+                    }
+                    act.runOnUiThread {
+                        val live = activityRef.get()
+                        if (live == null) {
+                            if (!MainActivity.isCurrentlyForeground() && EmbeddedProxyManager.isRunning()) {
+                                EmbeddedProxyManager.scheduleIdleStop(15_000L)
+                            }
+                            return@runOnUiThread
+                        }
+                        live.updateDownloadInProgress = false
+                        if (!live.isResumedNow && !MainActivity.isCurrentlyForeground() && EmbeddedProxyManager.isRunning()) {
+                            EmbeddedProxyManager.scheduleIdleStop(15_000L)
+                        }
+                        if (live.isFinishing || live.isDestroyed) return@runOnUiThread
+                        live.checkUpdateButton.isEnabled = true
                         if (apkFile != null) {
-                            if (isResumedNow) {
-                                updateStatus.text = "v$latestVersion 下载完成，正在调起系统安装器…"
-                                launchApkInstaller(apkFile)
+                            if (live.isResumedNow) {
+                                live.updateStatus.text = "v$latestVersion 下载完成，正在调起系统安装器…"
+                                live.launchApkInstaller(apkFile)
                             } else {
                                 // Defer installer launch until resumed to avoid Android 10+ BAL silent drop.
-                                pendingInstallApk = apkFile
-                                updateStatus.text = "v$latestVersion 已下载完成，回到设置页将自动安装"
+                                live.pendingInstallApk = apkFile
+                                live.updateStatus.text = "v$latestVersion 已下载完成，回到设置页将自动安装"
                             }
                         } else {
-                            updateStatus.text = "下载失败：${err ?: "请检查网络或切换节点后重试"}"
-                            Toast.makeText(this, "下载失败：${err ?: "未知错误"}", Toast.LENGTH_LONG).show()
+                            live.updateStatus.text = "下载失败：${err ?: "请检查网络或切换节点后重试"}"
+                            Toast.makeText(live, "下载失败：${err ?: "未知错误"}", Toast.LENGTH_LONG).show()
                         }
                     }
                 },
             )
         }
         if (EmbeddedProxyManager.shouldUseEmbedded(this) && !EmbeddedProxyManager.isRunning()) {
-            EmbeddedProxyManager.ensureStarted(applicationContext, applyToWebView = false) {
-                runOnUiThread {
-                    if (!isFinishing && !isDestroyed) beginDownload()
+            EmbeddedProxyManager.ensureStarted(appCtx, applyToWebView = false) {
+                val act = activityRef.get() ?: return@ensureStarted
+                act.runOnUiThread {
+                    val live = activityRef.get() ?: return@runOnUiThread
+                    if (!live.isFinishing && !live.isDestroyed) beginDownload()
                 }
             }
         } else {
@@ -653,6 +680,18 @@ class SettingsActivity : Activity() {
             val intent = Intent(Intent.ACTION_VIEW).apply {
                 setDataAndType(uri, "application/vnd.android.package-archive")
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            // Prefer a system package installer so third-party apps claiming APK MIME cannot hijack the URI.
+            @Suppress("DEPRECATION")
+            val systemInstallerPkg = runCatching {
+                packageManager.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY)
+                    .firstOrNull { ri ->
+                        val ai = ri.activityInfo?.applicationInfo
+                        ai != null && (ai.flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM) != 0
+                    }?.activityInfo?.packageName
+            }.getOrNull()
+            if (!systemInstallerPkg.isNullOrBlank()) {
+                intent.setPackage(systemInstallerPkg)
             }
             startActivity(intent)
         } catch (t: Throwable) {

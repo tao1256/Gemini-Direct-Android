@@ -44,6 +44,7 @@ internal object QuickImageEditorDialog {
         onSaved: (newUri: Uri, newThumb: Bitmap) -> Unit,
         onDeleted: () -> Unit,
         onDismissed: () -> Unit = {},
+        onCancelledWithoutSave: () -> Unit = {},
     ): Dialog {
         val d = activity.resources.displayMetrics.density
         val dialog = Dialog(activity, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
@@ -253,7 +254,10 @@ internal object QuickImageEditorDialog {
             refreshToolbarUi()
         }
 
+        var closedBySaveOrDelete = false
+
         deleteBtn.setOnClickListener {
+            closedBySaveOrDelete = true
             dialog.dismiss()
             onDeleted()
         }
@@ -261,6 +265,9 @@ internal object QuickImageEditorDialog {
         dialog.setOnDismissListener {
             editorView.releaseBitmap()
             onDismissed()
+            if (!closedBySaveOrDelete) {
+                onCancelledWithoutSave()
+            }
         }
 
         cancelBtn.setOnClickListener { dialog.dismiss() }
@@ -326,10 +333,12 @@ internal object QuickImageEditorDialog {
                         if (saved != null && !saved.second.isRecycled) saved.second.recycle()
                         return@runOnUiThread
                     }
-                    dialog.dismiss()
                     if (saved != null) {
+                        closedBySaveOrDelete = true
+                        dialog.dismiss()
                         onSaved(saved.first, saved.second)
                     } else {
+                        dialog.dismiss()
                         Toast.makeText(activity, "保存图片失败", Toast.LENGTH_SHORT).show()
                     }
                 }

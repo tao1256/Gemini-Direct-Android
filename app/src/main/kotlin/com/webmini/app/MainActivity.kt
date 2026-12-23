@@ -54,6 +54,7 @@ import java.util.Locale
 
 class MainActivity : Activity() {
 
+    @Volatile
     internal lateinit var webView: WebView
         private set
 
@@ -108,6 +109,8 @@ class MainActivity : Activity() {
     private var pendingQuickAskAction: String? = null
     private var pendingQuickAskAttachReady = false
     private var pendingQuickAskAttachLoading = false
+    private var pendingQuickAskPreuploadedCount = 0
+    private var pendingQuickAskFallbackAttachUris: List<android.net.Uri> = emptyList()
     private var pendingAutoClashUrl: String? = null
     private var postClashPollToken = 0
     private var vpnWaitCallback: ConnectivityManager.NetworkCallback? = null
@@ -237,7 +240,8 @@ class MainActivity : Activity() {
         WelcomeDialog.showIfNeeded(this)
 
         // Launcher shortcut "发起新对话", notification Quick-Ask banner, or recent-chat shortcut.
-        val quickAskLaunch = consumeQuickAskIntent(intent)
+        val prewarmPageUsable = adoptedHandle != null && !adoptedHandle.loadFailed && adoptedHandle.pageFinished
+        val quickAskLaunch = consumeQuickAskIntent(intent, prewarmPageUsable = prewarmPageUsable)
         val newChatShortcut = !quickAskLaunch && consumeNewChatAction(intent)
         val openChatUrl = if (quickAskLaunch || newChatShortcut) null else consumeOpenChatUrl(intent)
         val deferForAutoClash = !useEmbeddedEarly && (clashBootedEarly || ClashAutoBridge.willAutoStart(this))
@@ -359,6 +363,7 @@ class MainActivity : Activity() {
             startActivity(
                 Intent(this, ShareRelayActivity::class.java)
                     .putExtra(ShareRelayActivity.EXTRA_SHARE_INTENT, boot)
+                    .putExtra(LocalNotifier.EXTRA_INTERNAL_TOKEN, getOrCreateInternalIntentToken())
             )
             finish()
             true
@@ -399,6 +404,8 @@ class MainActivity : Activity() {
             finish()
             return false
         }
+        // Count only actual MainActivity WebView launches (not widget/settings/overlay process wakeups).
+        CrashTracker.increase()
         return true
     }
 
@@ -566,6 +573,21 @@ class MainActivity : Activity() {
     }
 
     private fun reloadWithSplash(view: WebView, url: String) {
+        if (pendingQuickAskPreuploadedCount > 0 && pendingQuickAskFallbackAttachUris.isNotEmpty()) {
+            val fallbackUris = pendingQuickAskFallbackAttachUris
+            pendingQuickAskPreuploadedCount = 0
+            pendingQuickAskFallbackAttachUris = emptyList()
+            pendingQuickAskAttachReady = false
+            pendingQuickAskAttachLoading = true
+            share.cancelOverlayStaging()
+            share.stageOverlayFiles(fallbackUris) { ok ->
+                pendingQuickAskAttachLoading = false
+                pendingQuickAskAttachReady = ok
+                if (initialLoadComplete && isForeground && !isWebViewPaused && !timersPaused) {
+                    webViewOrNull?.let { dispatchPendingQuickAskIfHealthy(it) }
+                }
+            }
+        }
         initialLoadComplete = false
         webClients.mainFrameLoadFailed = false
         if (::loadingScreen.isInitialized) {
@@ -641,7 +663,8 @@ class MainActivity : Activity() {
     }
 
     /** Extracts Quick-Ask overlay / widget / RemoteInput prompt and refreshes the notification banner. */
-    private fun consumeQuickAskIntent(intent: Intent?): Boolean {
+    @Suppress("DEPRECATION")
+    private fun consumeQuickAskIntent(intent: Intent?, prewarmPageUsable: Boolean = false): Boolean {
         val target = intent ?: return false
         if (target.action != LocalNotifier.ACTION_QUICK_ASK) return false
         val token = target.getStringExtra(LocalNotifier.EXTRA_INTERNAL_TOKEN)
@@ -663,6 +686,9 @@ class MainActivity : Activity() {
         val autoSend = target.getBooleanExtra(LocalNotifier.EXTRA_AUTO_SEND, false) && reply.isNotEmpty()
         val widgetAction = target.getStringExtra(LocalNotifier.EXTRA_WIDGET_ACTION)
             ?.takeIf { it == LocalNotifier.WIDGET_ACTION_ATTACH || it == LocalNotifier.WIDGET_ACTION_VOICE }
+        var preuploadedCount = target.getIntExtra(LocalNotifier.EXTRA_PREUPLOADED_COUNT, 0).coerceAtLeast(0)
+        val fallbackAllUris = target.getParcelableArrayListExtra<android.net.Uri>(LocalNotifier.EXTRA_FALLBACK_ALL_ATTACH_URIS)
+            ?.toList().orEmpty()
         val attachUris = mutableListOf<android.net.Uri>()
         val clip = target.clipData
         if (clip != null && clip.itemCount > 0) {
@@ -672,6 +698,15 @@ class MainActivity : Activity() {
         } else {
             target.data?.let { attachUris.add(it) }
         }
+        if (preuploadedCount > 0 && !prewarmPageUsable) {
+            // Prewarmed page was reloaded / discarded / proxy-drifted before handoff: fall back to full attachment list!
+            Log.w(TAG, "Prewarmed page unusable at Quick-Ask handoff; falling back to ${fallbackAllUris.size} full attachment(s)")
+            preuploadedCount = 0
+            if (fallbackAllUris.isNotEmpty()) {
+                attachUris.clear()
+                attachUris.addAll(fallbackAllUris)
+            }
+        }
         target.action = null
         target.data = null
         target.clipData = null
@@ -680,15 +715,20 @@ class MainActivity : Activity() {
         target.removeExtra(LocalNotifier.EXTRA_AUTO_FOCUS)
         target.removeExtra(LocalNotifier.EXTRA_AUTO_SEND)
         target.removeExtra(LocalNotifier.EXTRA_WIDGET_ACTION)
-        if (reply.isNotEmpty() || mountMcp || autoFocus || widgetAction != null || attachUris.isNotEmpty()) {
+        target.removeExtra(LocalNotifier.EXTRA_PREUPLOADED_COUNT)
+        target.removeExtra(LocalNotifier.EXTRA_FALLBACK_ALL_ATTACH_URIS)
+        val hasAnyAttach = attachUris.isNotEmpty() || preuploadedCount > 0
+        if (reply.isNotEmpty() || mountMcp || autoFocus || widgetAction != null || hasAnyAttach) {
             share.cancelOverlayStaging()
             pendingQuickAskText = reply.take(8_000)
             pendingQuickAskMountMcp = mountMcp
-            pendingQuickAskAutoFocus = autoFocus && !autoSend && widgetAction == null && attachUris.isEmpty()
+            pendingQuickAskAutoFocus = autoFocus && !autoSend && widgetAction == null && !hasAnyAttach
             pendingQuickAskAutoSend = autoSend && widgetAction == null
             pendingQuickAskAction = widgetAction
             pendingQuickAskAttachReady = false
             pendingQuickAskAttachLoading = attachUris.isNotEmpty()
+            pendingQuickAskPreuploadedCount = preuploadedCount
+            pendingQuickAskFallbackAttachUris = if (preuploadedCount > 0) fallbackAllUris else emptyList()
             if (attachUris.isNotEmpty()) {
                 share.stageOverlayFiles(attachUris) { ok ->
                     pendingQuickAskAttachLoading = false
@@ -714,7 +754,8 @@ class MainActivity : Activity() {
         val autoSend = pendingQuickAskAutoSend
         val widgetAction = pendingQuickAskAction
         val hasAttach = pendingQuickAskAttachReady
-        if (text == null && !mountMcp && !autoFocus && widgetAction == null && !hasAttach) return
+        val preuploadedCount = pendingQuickAskPreuploadedCount
+        if (text == null && !mountMcp && !autoFocus && widgetAction == null && !hasAttach && preuploadedCount <= 0) return
         val view = webViewOrNull ?: return
         if (isFinishing || isDestroyed) return
         val url = view.url ?: ""
@@ -726,6 +767,8 @@ class MainActivity : Activity() {
         pendingQuickAskAutoSend = false
         pendingQuickAskAction = null
         pendingQuickAskAttachReady = false
+        pendingQuickAskPreuploadedCount = 0
+        pendingQuickAskFallbackAttachUris = emptyList()
         share.markShareActive()
         // Ensure the latest custom MCP connector name is pushed to JS before any prefill/mount runs.
         syncRuntimeStateToWebView(view, force = true)
@@ -750,7 +793,7 @@ class MainActivity : Activity() {
                 val targetView = webViewOrNull ?: return@pumpOverlayFilesToWebView
                 val jsHasPumped = if (pumped) "true" else "false"
                 targetView.evaluateJavascript(
-                    "try{window.__geminiPrefillPrompt&&window.__geminiPrefillPrompt($jsText,$jsMount,$jsFocus,$jsSend,true,$jsHasPumped)}catch(e){}",
+                    "try{window.__geminiPrefillPrompt&&window.__geminiPrefillPrompt($jsText,$jsMount,$jsFocus,$jsSend,true,$jsHasPumped,$preuploadedCount)}catch(e){}",
                     null,
                 )
             }
@@ -758,10 +801,10 @@ class MainActivity : Activity() {
         }
 
         view.evaluateJavascript(
-            "try{window.__geminiPrefillPrompt&&window.__geminiPrefillPrompt($jsText,$jsMount,$jsFocus,$jsSend,false,false)}catch(e){}",
+            "try{window.__geminiPrefillPrompt&&window.__geminiPrefillPrompt($jsText,$jsMount,$jsFocus,$jsSend,false,false,$preuploadedCount)}catch(e){}",
             null,
         )
-        if (autoFocus && !autoSend && !hasAttach) {
+        if (autoFocus && !autoSend && !hasAttach && preuploadedCount <= 0) {
             view.postDelayed({
                 if (isFinishing || isDestroyed || !isForeground) return@postDelayed
                 try {
@@ -947,7 +990,7 @@ class MainActivity : Activity() {
                 applyRendererPriority(foreground = true)
                 webViewOrNull?.let { view ->
                     syncRuntimeStateToWebView(view)
-                    if (initialLoadComplete && (pendingQuickAskText != null || pendingQuickAskMountMcp || pendingQuickAskAutoFocus || pendingQuickAskAction != null || pendingQuickAskAttachReady)) {
+                    if (initialLoadComplete && (pendingQuickAskText != null || pendingQuickAskMountMcp || pendingQuickAskAutoFocus || pendingQuickAskAction != null || pendingQuickAskAttachReady || pendingQuickAskPreuploadedCount > 0)) {
                         view.postDelayed({ dispatchPendingQuickAskIfHealthy(view) }, 140L)
                     } else if (initialLoadComplete) {
                         verifyDomHealthOrReload(view, delayMs = 400L)
@@ -1584,6 +1627,7 @@ class MainActivity : Activity() {
         pendingQuickAskAction = null
         pendingQuickAskAttachReady = false
         pendingQuickAskAttachLoading = false
+        pendingQuickAskPreuploadedCount = 0
         adoptedBridge?.delegate = null
         adoptedBridge = null
         adoptedContextWrapper?.baseContext = applicationContext

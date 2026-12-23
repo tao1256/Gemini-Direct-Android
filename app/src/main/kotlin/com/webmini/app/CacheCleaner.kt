@@ -22,6 +22,8 @@ internal object CacheCleaner {
             sweepFolder(cacheDir, inSharedDir = false, now = now)
             sweepFolder(File(cacheDir, CacheFiles.SHARED_DIR), inSharedDir = true, now = now)
             ImageCompressor.sweepStaleCache(appCtx)
+            VideoCompressor.sweepStaleCache(appCtx)
+            OfficeCompressor.sweepStaleCache(appCtx)
             com.webmini.app.webview.UpdateChecker.sweepUpdateCache(appCtx)
         }
     }

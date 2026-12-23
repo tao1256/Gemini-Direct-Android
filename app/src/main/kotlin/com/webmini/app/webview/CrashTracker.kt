@@ -27,17 +27,17 @@ object CrashTracker {
 
     private var prefs: SharedPreferences? = null
 
-    /** Called from Application.onCreate(). Counts this launch as a possible crash. */
+    /** Called from Application.onCreate(). Binds prefs without counting non-WebView background wakeups. */
     @JvmStatic
     fun init(context: Context) {
         prefs = context.appPrefs
-        increase()
-        Log.i(TAG, "Crash count = $count")
     }
 
     @JvmStatic
     fun increase() {
-        prefs?.edit()?.putInt(PREF_KEY, count + 1)?.apply()
+        val next = count + 1
+        prefs?.edit()?.putInt(PREF_KEY, next)?.apply()
+        Log.i(TAG, "Crash count = $next")
     }
 
     @JvmStatic

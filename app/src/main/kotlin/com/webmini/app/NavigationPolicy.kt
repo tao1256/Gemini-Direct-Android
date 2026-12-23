@@ -132,6 +132,7 @@ object NavigationPolicy {
      * browser. Iframes use the full allowlist (see [decideFrame]).
      */
     private fun isMainFrameHostAllowed(uri: Uri, signInContext: Boolean): Boolean {
+        if (!uri.isHttps()) return false
         val host = uri.host ?: return false
         if (SiteConfig.MAIN_FRAME_HOSTS.any { hostIs(host, it) } || isLoginHopUrl(uri) || isChallengeUrl(uri)) {
             return true
@@ -148,17 +149,20 @@ object NavigationPolicy {
      * files out of reach of the page.
      */
     fun decideMainFrame(url: String?, signInContext: Boolean): Decision {
-        val uri = parse(url) ?: return Decision.LOAD
+        val uri = parse(url) ?: return Decision.BLOCK
         return when (uri.scheme?.lowercase(Locale.ROOT)) {
-            "http", "https" ->
-                if (uri.host != null && !isMainFrameHostAllowed(uri, signInContext)) {
-                    Decision.OPEN_EXTERNALLY
-                } else {
-                    Decision.LOAD
-                }
+            "http", "https" -> when {
+                uri.host.isNullOrBlank() -> Decision.BLOCK
+                !isMainFrameHostAllowed(uri, signInContext) -> Decision.OPEN_EXTERNALLY
+                else -> Decision.LOAD
+            }
+            "about" -> {
+                val ssp = uri.schemeSpecificPart?.lowercase(Locale.ROOT)
+                if (ssp == "blank" || ssp == "srcdoc") Decision.LOAD else Decision.BLOCK
+            }
+            "blob", "data", "javascript" -> Decision.LOAD
             "mailto", "tel", "sms", "geo", "intent", "market" -> Decision.OPEN_EXTERNALLY
-            "file", "content" -> Decision.BLOCK
-            else -> Decision.LOAD
+            else -> Decision.BLOCK
         }
     }
 

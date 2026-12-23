@@ -62,6 +62,15 @@ class ShareRelayActivity : Activity() {
         forwarded = true
         try {
             shareIntent?.let { original ->
+                val isFileShare = original.action == Intent.ACTION_SEND &&
+                    !(original.type?.startsWith("text/") == true && original.getStringExtra(Intent.EXTRA_TEXT) != null)
+                val safeClip = sanitizeExternalShareClipData(original)
+                if (isFileShare && safeClip == null && original.getStringExtra(Intent.EXTRA_TEXT).isNullOrEmpty()) {
+                    Log.w(TAG, "Blocked unsafe external share URI in ShareRelayActivity")
+                    reportForwardFailure()
+                    finish()
+                    return
+                }
                 // Explicit component: the share intent may be implicit, and it must
                 // never be re-resolved through the chooser.
                 val forward = Intent(original)
@@ -72,13 +81,19 @@ class ShareRelayActivity : Activity() {
                     )
                     .addFlags(original.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION)
                     .putExtra(EXTRA_RELAUNCHED, true)
-                if (original.clipData != null) {
-                    forward.clipData = original.clipData
-                } else {
-                    buildClipDataFromExtras(original)?.let {
-                        forward.clipData = it
-                        forward.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                forward.removeExtra(LocalNotifier.EXTRA_INTERNAL_TOKEN)
+                forward.removeExtra(EXTRA_SHARE_INTENT)
+                if (safeClip != null) {
+                    forward.clipData = safeClip
+                    forward.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    if (safeClip.itemCount == 1) {
+                        forward.putExtra(Intent.EXTRA_STREAM, safeClip.getItemAt(0).uri)
+                    } else {
+                        forward.removeExtra(Intent.EXTRA_STREAM)
                     }
+                } else {
+                    forward.clipData = null
+                    forward.removeExtra(Intent.EXTRA_STREAM)
                 }
                 startActivity(forward)
             }
@@ -92,16 +107,57 @@ class ShareRelayActivity : Activity() {
     /**
      * The share intent: the one the system started this relay with, or the original
      * intent that MainActivity wrapped into [EXTRA_SHARE_INTENT] when it relays a
-     * share that reached it inside the sender's task.
+     * share that reached it inside the sender's task (only trusted with a valid internal token).
      */
     private val shareIntent: Intent?
         @Suppress("DEPRECATION")
         get() {
-            val candidate = intent.getParcelableExtra<Intent>(EXTRA_SHARE_INTENT) ?: intent
+            val token = intent.getStringExtra(LocalNotifier.EXTRA_INTERNAL_TOKEN)
+            val trustedInternal = !token.isNullOrBlank() && token == getOrCreateInternalIntentToken()
+            val candidate = if (trustedInternal) {
+                intent.getParcelableExtra<Intent>(EXTRA_SHARE_INTENT) ?: intent
+            } else {
+                intent
+            }
             return candidate.takeIf {
                 it.action == Intent.ACTION_SEND || it.action == Intent.ACTION_PROCESS_TEXT
             }
         }
+
+    private fun isSafeExternalShareUri(uri: Uri): Boolean {
+        if (!"content".equals(uri.scheme, ignoreCase = true)) return false
+        val authority = uri.authority ?: return false
+        if (authority.equals("$packageName.fileprovider", ignoreCase = true)) return false
+        val provider = runCatching { packageManager.resolveContentProvider(authority, 0) }.getOrNull()
+        if (provider?.applicationInfo?.uid == android.os.Process.myUid()) return false
+        return true
+    }
+
+    @Suppress("DEPRECATION")
+    private fun sanitizeExternalShareClipData(original: Intent): ClipData? {
+        val uris = mutableListOf<Uri>()
+        val clip = original.clipData
+        if (clip != null && clip.itemCount > 0) {
+            for (i in 0 until clip.itemCount) {
+                clip.getItemAt(i)?.uri?.takeIf(::isSafeExternalShareUri)?.let(uris::add)
+            }
+        } else {
+            val single = original.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
+            if (single != null) {
+                if (isSafeExternalShareUri(single)) uris.add(single)
+            } else {
+                original.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)
+                    ?.filter(::isSafeExternalShareUri)
+                    ?.let(uris::addAll)
+            }
+        }
+        if (uris.isEmpty()) return null
+        val sanitized = ClipData.newRawUri("shared", uris[0])
+        for (i in 1 until uris.size) {
+            sanitized.addItem(ClipData.Item(uris[i]))
+        }
+        return sanitized
+    }
 
     /** Degraded mode when forwarding failed: copy the text, or tell the user the file did not arrive. */
     private fun reportForwardFailure() {

@@ -118,7 +118,7 @@
   };
 
   /** Prefills a prompt (and optional staged file attachments) from Quick-Ask overlay; auto-sends ONLY when user explicitly submitted non-empty text AND attachment (if any) confirmed present. */
-  window.__geminiPrefillPrompt = function (text, mountMcp, autoFocus, autoSend, hasAttach, hasInjectedFiles) {
+  window.__geminiPrefillPrompt = function (text, mountMcp, autoFocus, autoSend, hasAttach, hasInjectedFiles, preuploadedCount) {
     wakeFromIdle();
     var myRunToken = ++prefillRunToken;
     var startPath = location.pathname || '';
@@ -131,7 +131,8 @@
     var wantsSend = !!autoSend && promptText.length > 0;
     var wantsAttach = !!hasAttach;
     var useInjected = !!hasInjectedFiles;
-    if (!promptText && !wantsMcp && !wantsFocus && !wantsAttach) return;
+    var preuploaded = typeof preuploadedCount === 'number' && preuploadedCount > 0 ? preuploadedCount : 0;
+    if (!promptText && !wantsMcp && !wantsFocus && !wantsAttach && preuploaded <= 0) return;
 
     function getComposerDockScope() {
       var area = document.querySelector('input-area-v2, .input-area, [data-gemini-ios-dock="1"], [data-gemini-ios-composer="1"]');
@@ -336,8 +337,9 @@
     function triggerStagedUpload(editor, baselineMarkers, doneCb) {
       var dt = useInjected ? buildInjectedDataTransfer() : null;
       if (dt) {
+        var wasSpinning = isUploadInProgress();
         function hasUploadedOrStarted() {
-          return countAttachmentMarkers() > baselineMarkers || isUploadInProgress();
+          return countAttachmentMarkers() > baselineMarkers || (!wasSpinning && isUploadInProgress());
         }
 
         function notifyInjectedConsumed(method) {
@@ -554,12 +556,302 @@
         triggerStagedUpload(editor, baseline, function () {
           runTextAndSend(true, baseline);
         });
+      } else if (preuploaded > 0) {
+        // Attachments were ALREADY pre-uploaded silently while the user typed in the widget!
+        // Skip upload injection and go straight to text fill + auto-send (still waits for upload completion if mid-flight).
+        runTextAndSend(true, 0);
       } else {
         runTextAndSend(false, 0);
       }
     }
 
     tryFill();
+  };
+
+  /**
+   * Silently pre-uploads staged file(s) from `window.__webminiPreuploadBuffers[uploadToken]` into Gemini's composer
+   * while the user is still typing in QuickAskOverlayActivity, reporting deterministic completion
+   * via `window.AndroidBridge.onPreuploadResult(token, ok)`.
+   */
+  window.__geminiPreuploadFiles = function (uploadToken) {
+    function notify(ok) {
+      try {
+        if (window.AndroidBridge && window.AndroidBridge.onPreuploadResult) {
+          window.AndroidBridge.onPreuploadResult(uploadToken, !!ok);
+        }
+      } catch (e) {}
+    }
+    var cancelledMap = window.__webminiCancelledPreuploads;
+    if (cancelledMap && cancelledMap[uploadToken]) {
+      try { delete cancelledMap[uploadToken]; } catch (e) {}
+      if (window.__webminiPreuploadBuffers) {
+        try { delete window.__webminiPreuploadBuffers[uploadToken]; } catch (e) {}
+      }
+      notify(false);
+      return;
+    }
+    var list = null;
+    if (window.__webminiPreuploadBuffers && window.__webminiPreuploadBuffers[uploadToken]) {
+      list = [window.__webminiPreuploadBuffers[uploadToken]];
+      try { delete window.__webminiPreuploadBuffers[uploadToken]; } catch (e) {}
+    } else if (window.__webminiPreuploadFiles) {
+      list = window.__webminiPreuploadFiles;
+      window.__webminiPreuploadFiles = null;
+    }
+    if (!list || !list.length) { notify(false); return; }
+
+    var dt;
+    try {
+      dt = new DataTransfer();
+      for (var i = 0; i < list.length; i++) {
+        var item = list[i];
+        if (!item || !item.b64) continue;
+        var bin = atob(item.b64);
+        var n = bin.length;
+        var bytes = new Uint8Array(n);
+        for (var j = 0; j < n; j++) bytes[j] = bin.charCodeAt(j);
+        dt.items.add(new File([bytes], item.name || ('file_' + i), { type: item.mime || 'application/octet-stream' }));
+      }
+      if (!dt.files || !dt.files.length) { notify(false); return; }
+    } catch (e) {
+      notify(false);
+      return;
+    }
+
+    function isInsideHistory(el) {
+      return !!(el && el.closest && el.closest('user-query, model-response, .conversation-container, header, nav, mat-sidenav'));
+    }
+
+    function countPreuploadMarkers() {
+      var sel = 'img[src^="blob:"], img[src^="data:"], ' +
+        'button[aria-label*="移除"], button[aria-label*="删除"], button[aria-label*="Remove"], button[aria-label*="Delete"], ' +
+        'file-preview, file-preview-container, uploader-file-preview, uploader-file-preview-container, xap-file-preview, ' +
+        '[data-test-id*="file-preview"], [data-test-id*="image-preview"], [class*="file-preview"], [class*="upload-preview"]';
+      var nodes = document.querySelectorAll(sel);
+      var count = 0;
+      for (var k = 0; k < nodes.length; k++) {
+        var nd = nodes[k];
+        if (!nd || isInsideHistory(nd)) continue;
+        var r = nd.getBoundingClientRect();
+        if (r.width >= 8 && r.height >= 8) count++;
+      }
+      return count;
+    }
+
+    function isPreuploadSpinning() {
+      var bars = document.querySelectorAll('[role="progressbar"], mat-progress-spinner, mat-spinner, mat-progress-bar, [aria-busy="true"]');
+      for (var k = 0; k < bars.length; k++) {
+        var b = bars[k];
+        if (!b || isInsideHistory(b)) continue;
+        var r = b.getBoundingClientRect();
+        if (r.width > 4 && r.height > 4) return true;
+      }
+      return false;
+    }
+
+    function pickFileInput(files) {
+      var hasNonImage = false;
+      for (var k = 0; k < files.length; k++) {
+        var ft = (files[k].type || '').toLowerCase();
+        var fn = (files[k].name || '').toLowerCase();
+        if (ft.indexOf('image/') !== 0 && !/\.(jpe?g|png|webp|gif|heic|bmp)$/.test(fn)) {
+          hasNonImage = true;
+          break;
+        }
+      }
+      function isOk(inp) {
+        if (!inp || inp.disabled || isInsideHistory(inp)) return false;
+        if (inp.closest('header, nav, #gb, [role="dialog"], [role="alertdialog"], mat-dialog-container')) return false;
+        if (files.length > 1 && !inp.multiple) return false;
+        var acc = (inp.getAttribute('accept') || '').trim().toLowerCase();
+        if (hasNonImage && acc && acc.indexOf('*/*') === -1) {
+          var toks = acc.split(',');
+          var imgOnly = true;
+          for (var t = 0; t < toks.length; t++) {
+            var tk = toks[t].trim();
+            if (tk && tk.indexOf('image/') !== 0 && !/^\.(jpe?g|png|webp|gif|heic|bmp)$/.test(tk)) {
+              imgOnly = false;
+              break;
+            }
+          }
+          if (imgOnly) return false;
+        }
+        return true;
+      }
+      var area = document.querySelector('input-area-v2, .input-area, [data-gemini-ios-dock="1"], [data-gemini-ios-composer="1"]');
+      if (area && area.isConnected) {
+        var scoped = area.querySelectorAll('input[type="file"]');
+        for (var s = 0; s < scoped.length; s++) {
+          if (isOk(scoped[s])) return scoped[s];
+        }
+      }
+      var all = document.querySelectorAll('input[type="file"]');
+      var fallback = null;
+      for (var i = 0; i < all.length; i++) {
+        var inp = all[i];
+        if (!isOk(inp)) continue;
+        if (inp.multiple) return inp;
+        if (!fallback) fallback = inp;
+      }
+      return fallback;
+    }
+
+    var tries = 0;
+    function tryStart() {
+      tries++;
+      var editor = findComposerEditor();
+      if (!editor || editor.getBoundingClientRect().height < 12) {
+        if (tries < 36) setTimeout(tryStart, 160);
+        else notify(false);
+        return;
+      }
+      var baseline = countPreuploadMarkers();
+      var wasSpinning = isPreuploadSpinning();
+      var inp = pickFileInput(dt.files);
+      var consumed = false;
+      if (inp) {
+        try {
+          try { inp.value = ''; } catch (e0) {}
+          try {
+            inp.files = dt.files;
+          } catch (e1) {
+            var desc = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'files');
+            if (desc && desc.set) desc.set.call(inp, dt.files);
+          }
+          inp.dispatchEvent(new Event('input', { bubbles: true }));
+          inp.dispatchEvent(new Event('change', { bubbles: true }));
+          consumed = !inp.files || inp.files.length === 0 || inp.value === '';
+        } catch (e) {}
+      } else {
+        try {
+          editor.dispatchEvent(new DragEvent('dragenter', { bubbles: true, cancelable: true, dataTransfer: dt }));
+          editor.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt }));
+          var dropEv = new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt });
+          editor.dispatchEvent(dropEv);
+          consumed = !!dropEv.defaultPrevented;
+          document.dispatchEvent(new DragEvent('dragend', { bubbles: true, cancelable: true }));
+        } catch (e) {}
+      }
+
+      var deadline = Date.now() + (consumed ? 4500 : 2500);
+      function checkAttach() {
+        // Require an actual rendered attachment chip/marker (not just a transient spinner) before confirming INJECTED.
+        if (countPreuploadMarkers() > baseline) {
+          notify(true);
+          return;
+        }
+        if (Date.now() < deadline) setTimeout(checkAttach, 140);
+        else notify(false);
+      }
+      setTimeout(checkAttach, 140);
+    }
+    tryStart();
+  };
+
+  /**
+   * Cancels / removes a previously pre-uploaded attachment from Gemini's composer when the user
+   * taps to edit or delete it in QuickAskOverlayActivity, confirming removal via
+   * `window.AndroidBridge.onPreuploadRemoved(removeToken, ok)`.
+   */
+  window.__geminiRemovePreuploadedFile = function (removeToken, fileName, clearAll) {
+    function notify(ok) {
+      try {
+        if (window.AndroidBridge && window.AndroidBridge.onPreuploadRemoved) {
+          window.AndroidBridge.onPreuploadRemoved(removeToken, !!ok);
+        }
+      } catch (e) {}
+    }
+
+    function isInsideHistory(el) {
+      return !!(el && el.closest && el.closest('user-query, model-response, .conversation-container, header, nav, mat-sidenav'));
+    }
+
+    function findRemoveButtons() {
+      var sel = 'button[aria-label*="移除"], button[aria-label*="删除"], button[aria-label*="Remove"], button[aria-label*="Delete"], button[aria-label*="取消上传"], button[aria-label*="Cancel upload"]';
+      var nodes = document.querySelectorAll(sel);
+      var out = [];
+      for (var i = 0; i < nodes.length; i++) {
+        var b = nodes[i];
+        if (!b || b.id === MCP_CHIP_ID || isInsideHistory(b)) continue;
+        if (b.closest('[role="dialog"], [role="alertdialog"], mat-dialog-container, mcp-permission')) continue;
+        var r = b.getBoundingClientRect();
+        if (r.width < 12 || r.height < 12) continue;
+        out.push(b);
+      }
+      return out;
+    }
+
+    function matchesFile(btn, targetName) {
+      if (!targetName) return false;
+      var label = (btn.getAttribute('aria-label') || '') + ' ' + (btn.getAttribute('title') || '') + ' ' + (btn.textContent || '');
+      if (label.indexOf(targetName) !== -1) return true;
+      var p = btn.parentElement;
+      for (var d = 0; d < 3 && p && p !== document.body; d++, p = p.parentElement) {
+        if ((p.textContent || '').indexOf(targetName) !== -1) return true;
+      }
+      return false;
+    }
+
+    function hasAnyPreviewOrSpinner() {
+      var sel = '[role="progressbar"], mat-progress-spinner, mat-spinner, mat-progress-bar, [aria-busy="true"], ' +
+        'img[src^="blob:"], img[src^="data:"], ' +
+        'file-preview, file-preview-container, uploader-file-preview, uploader-file-preview-container, xap-file-preview, ' +
+        '[data-test-id*="file-preview"], [data-test-id*="image-preview"], [class*="file-preview"], [class*="upload-preview"]';
+      var nodes = document.querySelectorAll(sel);
+      for (var i = 0; i < nodes.length; i++) {
+        var nd = nodes[i];
+        if (!nd || isInsideHistory(nd)) continue;
+        var r = nd.getBoundingClientRect();
+        if (r.width >= 4 && r.height >= 4) return true;
+      }
+      return false;
+    }
+
+    var btns = findRemoveButtons();
+    if (!btns.length) {
+      // Fail-closed: if any upload spinner or preview chip is present without a clickable remove button,
+      // report false so native reloads the headless page cleanly rather than leaking an old image.
+      notify(!hasAnyPreviewOrSpinner());
+      return;
+    }
+
+    var clicked = 0;
+    if (clearAll) {
+      for (var j = 0; j < btns.length; j++) {
+        try { btns[j].click(); clicked++; } catch (e) {}
+      }
+    } else {
+      for (var k = 0; k < btns.length; k++) {
+        if (matchesFile(btns[k], fileName)) {
+          try { btns[k].click(); clicked++; } catch (e) {}
+          break;
+        }
+      }
+      // Do NOT blindly click btns[0] when filename did not match (could delete a different valid image!).
+    }
+
+    if (clicked === 0) {
+      notify(false);
+      return;
+    }
+
+    var beforeCount = btns.length;
+    var deadline = Date.now() + 1600;
+    function verifyGone() {
+      var remaining = findRemoveButtons();
+      if (clearAll) {
+        if (remaining.length === 0 && !hasAnyPreviewOrSpinner()) { notify(true); return; }
+      } else {
+        var stillThere = false;
+        for (var m = 0; m < remaining.length; m++) {
+          if (matchesFile(remaining[m], fileName)) { stillThere = true; break; }
+        }
+        if (!stillThere && remaining.length < beforeCount) { notify(true); return; }
+      }
+      if (Date.now() < deadline) setTimeout(verifyGone, 120);
+      else notify(false);
+    }
+    setTimeout(verifyGone, 120);
   };
 
   /** Triggers Gemini's official composer "+" (attach) or "🎤" (voice) button from the Home-Screen Widget. */

@@ -19,8 +19,8 @@ android {
         applicationId "com.tao.gemini"
         minSdk 21
         targetSdk 34
-        versionCode 580
-        versionName "5.8"
+        versionCode 600
+        versionName "6.0"
         // AGP 8+ disables BuildConfig generation by default. We need it for
         // BuildConfig.APPLICATION_ID in Hooker.kt and BuildConfig.EXPERIMENTAL in
         // the app code.
@@ -112,4 +112,9 @@ dependencies {
     // androidx.webkit: gives us WebViewFeature.isFeatureSupported() which we
     // use to detect whether the current WebView is new enough.
     implementation 'androidx.webkit:webkit:1.12.1'
+    // Jetpack Media3 Transformer: official hardware-accelerated 1080p HEVC/H.264 video compression
+    // with automatic HDR10/HLG tone-mapping, rotation handling, and smart frame-rate capping.
+    implementation 'androidx.media3:media3-transformer:1.4.1'
+    implementation 'androidx.media3:media3-effect:1.4.1'
+    implementation 'androidx.media3:media3-common:1.4.1'
 }

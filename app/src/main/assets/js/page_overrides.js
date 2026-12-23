@@ -453,6 +453,7 @@
         window.__webminiRelayTotal = 0;
       }
       var lastMsgDlAt = 0;
+      var lastMsgPrintAt = 0;
       function isAllowedFrameOrigin(origin) {
         if (origin === 'null') return true; // Gemini sandboxed export/Canvas iframes have opaque origin
         if (typeof origin !== 'string' || origin.indexOf('https://') !== 0) return false;
@@ -478,8 +479,9 @@
             if (webminiIsTop()) webminiRelayPut(d.url, d.blob);
             else window.parent.postMessage(d, '*');
           } else if (d.__webminiDownload === 1) {
-            /* A download from a frame without the bridge: the top frame sends it (throttled & size-capped). */
+            /* A download from a frame without the bridge: the top frame sends it (throttled, size-capped & gesture-gated for null origin). */
             if (typeof d.name !== 'string' || !(d.blob instanceof Blob) || d.blob.size > 125829120) return;
+            if (ev.origin === 'null' && navigator.userActivation && !navigator.userActivation.isActive) return;
             if (!webminiIsTop()) {
               window.parent.postMessage(d, '*');
               return;
@@ -496,10 +498,14 @@
             fr.readAsDataURL(d.blob);
           } else if (d.__webminiPrint === 1) {
             /* window.print() from a frame without the bridge: the top frame asks the app. */
+            if (ev.origin === 'null' && navigator.userActivation && !navigator.userActivation.isActive) return;
             if (!webminiIsTop()) {
               window.parent.postMessage(d, '*');
               return;
             }
+            var nowPr = Date.now();
+            if (nowPr - lastMsgPrintAt < 1500) return;
+            lastMsgPrintAt = nowPr;
             var pb = window.AndroidBridge;
             if (pb && pb.onPrintRequested) pb.onPrintRequested();
           }

@@ -150,12 +150,17 @@ internal class LoadingScreen(private val activity: MainActivity) {
     }
 
     fun onDomReady() {
-        if (activity.isFinishing || activity.initialLoadComplete || activity.webClients.mainFrameLoadFailed) return
+        if (activity.isFinishing || activity.isDestroyed || activity.initialLoadComplete || activity.webClients.mainFrameLoadFailed) return
         // Force-sync runtime preferences (especially custom MCP connector name) BEFORE dispatching pending Quick-Ask!
-        activity.webViewOrNull?.let { activity.syncRuntimeStateToWebView(it, force = true) }
+        val view = activity.webViewOrNull
+        view?.let { activity.syncRuntimeStateToWebView(it, force = true) }
         hideNow()
         activity.share.kickPendingSharePipelines()
-        activity.dispatchPendingQuickAsk()
+        if (view != null) {
+            activity.dispatchPendingQuickAskIfHealthy(view)
+        } else {
+            activity.dispatchPendingQuickAsk()
+        }
     }
 
     /** Silky 260ms optical dissolve directly into the live Gemini aurora page. */

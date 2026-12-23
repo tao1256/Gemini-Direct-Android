@@ -125,6 +125,6 @@
     <string name="embedded_proxy_import_url">订阅链接导入</string>
     <string name="embedded_proxy_import">导入 YAML 文件</string>
     <string name="embedded_proxy_clear">清除</string>
-    <string name="smart_image_compress_title">智能压缩大图加速上传</string>
-    <string name="smart_image_compress_summary">仅优化 >450KB 照片/长图（最高 2560px · 88% 高清画质，文字锐利不糊，文档视频原样发送）；关闭可传无损原图</string>
+    <string name="smart_image_compress_title">图片 / 视频 / Office 智能高清压缩</string>
+    <string name="smart_image_compress_summary">照片 >450KB 压至 2560px 高清；视频 >12MB 硬件压为全 1080p HEVC/H.264；PPTX/DOCX/XLSX >3MB 自动压缩内嵌大图（不改排版公式）；关闭可传原文件</string>
 </resources>

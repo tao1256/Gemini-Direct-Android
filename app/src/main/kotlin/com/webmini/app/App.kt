@@ -32,6 +32,12 @@ class App : Application() {
     override fun onCreate() {
         super.onCreate()
 
+        // Skip reflection hooks & preloads in non-main helper processes (Android 9+ getProcessName).
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+            val proc = Application.getProcessName()
+            if (!proc.isNullOrEmpty() && proc != packageName) return
+        }
+
         // No-op below API 26: WebView.getCurrentWebViewPackage() does not exist there.
         runCatching { WebViewUtil.init(applicationContext) }
             .onFailure { Log.e(TAG, "WebViewUtil.init failed", it) }

@@ -53,11 +53,7 @@ internal class WebClients(private val activity: MainActivity) {
         if (url == null) return
         val uri = Uri.parse(url)
         val scheme = uri.scheme?.lowercase()
-        if (scheme == "https") {
-            activity.isMainFrameAllowed = NavigationPolicy.isAllowedHost(uri.host)
-        } else if (scheme == "http") {
-            activity.isMainFrameAllowed = false
-        }
+        activity.isMainFrameAllowed = scheme == "https" && NavigationPolicy.isAllowedHost(uri.host)
     }
 
     /** Cancels pending delayed overlay runnables bound to [view]. */
@@ -170,6 +166,7 @@ internal class WebClients(private val activity: MainActivity) {
         }
 
         override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail?): Boolean {
+            if (activity.isFinishing || activity.isDestroyed) return true
             val isMain = view === activity.webViewOrNull
             val reason = if (detail?.didCrash() == true) "CRASH" else "OOM_KILL"
             Log.e(TAG, "WebView renderer gone; recreating WebView (main=$isMain, reason=$reason)")
@@ -256,7 +253,7 @@ internal class WebClients(private val activity: MainActivity) {
             injectAllOverrides(view, url)
             activity.share.kickPendingSharePipelines()
             if (activity.initialLoadComplete) {
-                activity.dispatchPendingQuickAsk()
+                activity.dispatchPendingQuickAskIfHealthy(view)
                 return
             }
             fallbackHideRunnable?.let { view.removeCallbacks(it) }
@@ -272,7 +269,7 @@ internal class WebClients(private val activity: MainActivity) {
                     !mainFrameLoadFailed
                 ) {
                     activity.loadingScreen.hideNow()
-                    activity.dispatchPendingQuickAsk()
+                    activity.dispatchPendingQuickAskIfHealthy(view)
                 }
             }
             fallbackHideRunnable = task
@@ -302,7 +299,10 @@ internal class WebClients(private val activity: MainActivity) {
             view.evaluateJavascript(PageScripts.pageOverrides(activity), null)
             return
         }
-        val allowed = url != null && NavigationPolicy.isAllowedHost(Uri.parse(url).host)
+        val parsed = url?.let { runCatching { Uri.parse(it) }.getOrNull() }
+        val allowed = parsed != null &&
+            "https".equals(parsed.scheme, ignoreCase = true) &&
+            NavigationPolicy.isAllowedHost(parsed.host)
         if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
             view.evaluateJavascript("Boolean(window.__geminiUiFixesInstalled)") { raw ->
                 if (view !== activity.webViewOrNull || activity.isFinishing || activity.isDestroyed) {

@@ -12,6 +12,7 @@ import android.webkit.MimeTypeMap
 import androidx.core.content.FileProvider
 import java.io.File
 import java.io.FileOutputStream
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.concurrent.thread
 import org.json.JSONObject
 
@@ -72,7 +73,7 @@ class ShareHandler(private val activity: MainActivity) {
      * share still attaches.
      */
     fun clearPending() {
-        stageOverlayToken++
+        stageOverlayToken.incrementAndGet()
         pendingShareFileUri = null
         pendingShareFileUris = null
         pendingOverlayLocalFiles = emptyList()
@@ -86,7 +87,7 @@ class ShareHandler(private val activity: MainActivity) {
 
     /** Invalidates any in-flight QuickAsk overlay file staging worker. */
     fun cancelOverlayStaging() {
-        stageOverlayToken++
+        stageOverlayToken.incrementAndGet()
     }
 
     /** Handles an incoming ACTION_SEND or ACTION_PROCESS_TEXT intent. */
@@ -162,7 +163,7 @@ class ShareHandler(private val activity: MainActivity) {
         Log.i(TAG, "handleSharedFile: $fileUri ($mime)")
         thread(name = "share-file-copy") {
             try {
-                val copy = copyToCache(fileUri, mime)
+                val copy = copyToCache(fileUri, mime, allowInternalFileProvider = false)
                 if (copy == null) {
                     activity.runOnUiThread { activity.longToast("Cannot read the shared file") }
                     return@thread
@@ -173,19 +174,58 @@ class ShareHandler(private val activity: MainActivity) {
                     val ext = MimeTypeMap.getFileExtensionFromUrl("file://x/${copy.name}")
                     MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: (mime ?: FileNames.DEFAULT_MIME)
                 }
-                val optimized = ImageCompressor.compressFileIfNeeded(activity, copy, copy.name, initialMime)
-                val finalFile = optimized.file
-                val resolvedMime = optimized.mime
+                val optimizedImg = ImageCompressor.compressFileIfNeeded(activity, copy, copy.name, initialMime)
+                val optimizedVid = if (optimizedImg.wasCompressed) {
+                    null
+                } else {
+                    VideoCompressor.compressFileIfNeeded(
+                        activity,
+                        optimizedImg.file,
+                        optimizedImg.name,
+                        optimizedImg.mime,
+                    ) { activity.isFinishing || activity.isDestroyed }
+                }
+                val optimizedOff = if (optimizedImg.wasCompressed || optimizedVid?.wasCompressed == true) {
+                    null
+                } else {
+                    OfficeCompressor.compressFileIfNeeded(
+                        activity,
+                        optimizedImg.file,
+                        optimizedImg.name,
+                        optimizedImg.mime,
+                    ) { activity.isFinishing || activity.isDestroyed }
+                }
+                val finalFile = optimizedVid?.takeIf { it.wasCompressed }?.file
+                    ?: optimizedOff?.takeIf { it.wasCompressed }?.file
+                    ?: optimizedImg.file
+                val finalName = optimizedVid?.takeIf { it.wasCompressed }?.name
+                    ?: optimizedOff?.takeIf { it.wasCompressed }?.name
+                    ?: optimizedImg.name
+                val resolvedMime = optimizedVid?.takeIf { it.wasCompressed }?.mime
+                    ?: optimizedOff?.takeIf { it.wasCompressed }?.mime
+                    ?: optimizedImg.mime
+                if ((optimizedVid?.wasCompressed == true || optimizedOff?.wasCompressed == true) && copy != finalFile) {
+                    runCatching { copy.delete() }
+                }
+                if (activity.isFinishing || activity.isDestroyed) return@thread
                 val sharedUri = FileProvider.getUriForFile(activity, "${activity.packageName}.fileprovider", finalFile)
                 val b64 = if (SiteConfig.SHARE_AUTO_ATTACH && finalFile.length() < MAX_INJECT_BYTES) {
                     Base64.encodeToString(finalFile.readBytes(), Base64.NO_WRAP)
                 } else {
                     null
                 }
-                activity.runOnUiThread { onSharedFileReady(sharedUri, optimized.name, resolvedMime, b64) }
-            } catch (e: Exception) {
-                Log.e(TAG, "handleSharedFile failed", e)
-                activity.runOnUiThread { activity.longToast("Failed to process file: ${e.message}") }
+                activity.runOnUiThread {
+                    if (!activity.isFinishing && !activity.isDestroyed) {
+                        onSharedFileReady(sharedUri, finalName, resolvedMime, b64)
+                    }
+                }
+            } catch (t: Throwable) {
+                Log.e(TAG, "handleSharedFile failed", t)
+                activity.runOnUiThread {
+                    if (!activity.isFinishing && !activity.isDestroyed) {
+                        activity.longToast("Failed to process file: ${t.message}")
+                    }
+                }
             }
         }
     }
@@ -224,36 +264,74 @@ class ShareHandler(private val activity: MainActivity) {
      * FileChooser fallback.
      */
     @Volatile var pendingOverlayLocalFiles: List<Triple<File, String, String>> = emptyList()
-    @Volatile private var stageOverlayToken = 0L
+    private val stageOverlayToken = AtomicLong(0L)
 
     fun stageOverlayFiles(fileUris: List<Uri>, onReady: (Boolean) -> Unit) {
-        val myStageToken = ++stageOverlayToken
+        val myStageToken = stageOverlayToken.incrementAndGet()
+        val tokenRef = stageOverlayToken
         thread(name = "overlay-file-copy") {
             val stagedUris = mutableListOf<Uri>()
             val localItems = mutableListOf<Triple<File, String, String>>()
             for (uri in fileUris) {
-                if (myStageToken != stageOverlayToken) return@thread
+                if (myStageToken != tokenRef.get()) return@thread
                 try {
                     val mime = activity.contentResolver.getType(uri) ?: FileNames.DEFAULT_MIME
-                    val copy = copyToCache(uri, mime)
+                    val copy = copyToCache(uri, mime, allowInternalFileProvider = true)
                     if (copy != null && copy.length() > 0L) {
                         val resolvedMime = if ('/' in mime && mime != "*/*" && mime != FileNames.DEFAULT_MIME) {
                             mime
                         } else {
                             FileNames.mimeForName(copy.name) ?: FileNames.DEFAULT_MIME
                         }
-                        val optimized = ImageCompressor.compressFileIfNeeded(activity, copy, copy.name, resolvedMime)
-                        stagedUris.add(FileProvider.getUriForFile(activity, "${activity.packageName}.fileprovider", optimized.file))
-                        localItems.add(Triple(optimized.file, optimized.name, optimized.mime))
+                        val optimizedImg = ImageCompressor.compressFileIfNeeded(activity, copy, copy.name, resolvedMime)
+                        val optimizedVid = if (optimizedImg.wasCompressed) {
+                            null
+                        } else {
+                            VideoCompressor.compressFileIfNeeded(
+                                activity,
+                                optimizedImg.file,
+                                optimizedImg.name,
+                                optimizedImg.mime,
+                            ) { myStageToken != tokenRef.get() }
+                        }
+                        val optimizedOff = if (optimizedImg.wasCompressed || optimizedVid?.wasCompressed == true || myStageToken != tokenRef.get()) {
+                            null
+                        } else {
+                            OfficeCompressor.compressFileIfNeeded(
+                                activity,
+                                optimizedImg.file,
+                                optimizedImg.name,
+                                optimizedImg.mime,
+                            ) { myStageToken != tokenRef.get() }
+                        }
+                        if (myStageToken != tokenRef.get()) {
+                            if (optimizedVid?.wasCompressed == true) runCatching { optimizedVid.file.delete() }
+                            if (optimizedOff?.wasCompressed == true) runCatching { optimizedOff.file.delete() }
+                            return@thread
+                        }
+                        val finalFile = optimizedVid?.takeIf { it.wasCompressed }?.file
+                            ?: optimizedOff?.takeIf { it.wasCompressed }?.file
+                            ?: optimizedImg.file
+                        val finalName = optimizedVid?.takeIf { it.wasCompressed }?.name
+                            ?: optimizedOff?.takeIf { it.wasCompressed }?.name
+                            ?: optimizedImg.name
+                        val finalMime = optimizedVid?.takeIf { it.wasCompressed }?.mime
+                            ?: optimizedOff?.takeIf { it.wasCompressed }?.mime
+                            ?: optimizedImg.mime
+                        if ((optimizedVid?.wasCompressed == true || optimizedOff?.wasCompressed == true) && copy != finalFile) {
+                            runCatching { copy.delete() }
+                        }
+                        stagedUris.add(FileProvider.getUriForFile(activity, "${activity.packageName}.fileprovider", finalFile))
+                        localItems.add(Triple(finalFile, finalName, finalMime))
                     }
                 } catch (t: Throwable) {
                     Log.w(TAG, "stageOverlayFiles item failed: $uri", t)
                 }
             }
-            if (myStageToken != stageOverlayToken) return@thread
+            if (myStageToken != tokenRef.get()) return@thread
             val ok = stagedUris.isNotEmpty()
             activity.runOnUiThread {
-                if (myStageToken != stageOverlayToken || activity.isFinishing || activity.isDestroyed) return@runOnUiThread
+                if (myStageToken != tokenRef.get() || activity.isFinishing || activity.isDestroyed) return@runOnUiThread
                 if (ok) {
                     pendingShareFileUris = stagedUris.toTypedArray()
                     pendingShareFileUri = stagedUris.first()
@@ -355,12 +433,26 @@ class ShareHandler(private val activity: MainActivity) {
      * (e.g. camera captures or quick-edited images), reuses it directly instead of
      * opening FileOutputStream on the same path (which would truncate it to 0 bytes).
      */
-    private fun copyToCache(uri: Uri, mime: String?): File? {
+    private fun copyToCache(uri: Uri, mime: String?, allowInternalFileProvider: Boolean = false): File? {
+        if (!"content".equals(uri.scheme, ignoreCase = true)) {
+            Log.w(TAG, "Rejected non-content share URI scheme: ${uri.scheme}")
+            return null
+        }
+        val authority = uri.authority ?: return null
+        val isOwnFileProvider = authority.equals("${activity.packageName}.fileprovider", ignoreCase = true)
+        val isOwnUidProvider = isOwnFileProvider ||
+            runCatching { activity.packageManager.resolveContentProvider(authority, 0) }
+                .getOrNull()?.applicationInfo?.uid == android.os.Process.myUid()
+        if (isOwnUidProvider && !allowInternalFileProvider) {
+            Log.w(TAG, "Rejected external share URI pointing to own-UID provider: $authority")
+            return null
+        }
+
         val dir = CacheCleaner.sharedFilesDir(activity)
         val dirCanon = runCatching { dir.canonicalPath }.getOrNull()
 
-        // Fast path: already a FileProvider URI backed by our own sharedFilesDir (camera / edited image).
-        if (uri.scheme == "content" && uri.authority == "${activity.packageName}.fileprovider" && dirCanon != null) {
+        // Fast path: already a trusted internal FileProvider URI backed by our own sharedFilesDir (camera / edited image).
+        if (allowInternalFileProvider && isOwnFileProvider && dirCanon != null) {
             val seg = uri.lastPathSegment?.substringAfterLast('/')
             if (!seg.isNullOrEmpty()) {
                 val existing = File(dir, seg)
@@ -390,7 +482,21 @@ class ShareHandler(private val activity: MainActivity) {
         val tmp = File(dir, ".staging_${System.nanoTime()}.tmp")
         val input = activity.contentResolver.openInputStream(uri) ?: return null
         try {
-            input.use { source -> FileOutputStream(tmp).use { source.copyTo(it) } }
+            input.use { source ->
+                FileOutputStream(tmp).use { output ->
+                    val buf = ByteArray(64 * 1024)
+                    var total = 0L
+                    while (true) {
+                        val n = source.read(buf)
+                        if (n <= 0) break
+                        total += n
+                        if (total > MAX_SHARE_COPY_BYTES) {
+                            throw java.io.IOException("Shared file exceeds 250MB limit")
+                        }
+                        output.write(buf, 0, n)
+                    }
+                }
+            }
             if (tmp.length() <= 0L) {
                 tmp.delete()
                 return null
@@ -657,6 +763,7 @@ class ShareHandler(private val activity: MainActivity) {
         private const val LOG_PREVIEW_CHARS = 80
         private const val MAX_INJECT_BYTES = 50L * 1024 * 1024
         private const val MAX_OVERLAY_INJECT_BYTES = 20L * 1024 * 1024
+        private const val MAX_SHARE_COPY_BYTES = 250L * 1024 * 1024
         private const val FILE_CHUNK_CHARS = 196_608
         private const val COMPOSER_POLL_MS = 700L
 

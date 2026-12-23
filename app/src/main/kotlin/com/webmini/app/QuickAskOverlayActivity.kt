@@ -60,6 +60,7 @@ class QuickAskOverlayActivity : Activity() {
         var mime: String,
         var name: String,
         var thumb: Bitmap? = null,
+        var preuploadKey: Long = -1L,
     )
 
     private lateinit var container: View
@@ -77,6 +78,7 @@ class QuickAskOverlayActivity : Activity() {
     private var submittedToMain = false
     private var initialPrewarmFired = false
     private var waitingForSystemPicker = false
+    private var isOverlayForeground = false
     private var cameraShotSeq = 0
     private val attachments = mutableListOf<AttachedItem>()
     private val thumbViews = IdentityHashMap<AttachedItem, ImageView>()
@@ -104,7 +106,7 @@ class QuickAskOverlayActivity : Activity() {
         }
         val prewarmDelayMs = if (openAttachMenuNow) 30L else 260L
         container.postDelayed({
-            if (!isFinishing && !isDestroyed && !submittedToMain) {
+            if (!isFinishing && !isDestroyed && !submittedToMain && (isOverlayForeground || waitingForSystemPicker)) {
                 initialPrewarmFired = true
                 WebViewPrewarmer.prewarmForQuickAsk(applicationContext)
             }
@@ -176,8 +178,14 @@ class QuickAskOverlayActivity : Activity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        isOverlayForeground = true
+    }
+
     override fun onResume() {
         super.onResume()
+        isOverlayForeground = true
         waitingForSystemPicker = false
         if (!submittedToMain && initialPrewarmFired) {
             // Pin prewarmed WebView alive (cancel any 10s exit/picker countdown) while overlay is open!
@@ -190,6 +198,7 @@ class QuickAskOverlayActivity : Activity() {
 
     override fun onStop() {
         super.onStop()
+        isOverlayForeground = false
         if (!submittedToMain && !isChangingConfigurations && !MainActivity.isCurrentlyForeground()) {
             if (waitingForSystemPicker) {
                 // User is temporarily inside system Camera/Gallery/File picker: keep warm with 5m safety cap.
@@ -282,13 +291,14 @@ class QuickAskOverlayActivity : Activity() {
         hideKeyboard()
         val pick = Intent(Intent.ACTION_GET_CONTENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
-            type = "image/*"
+            type = "*/*"
+            putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("image/*", "video/*"))
             putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         try {
             waitingForSystemPicker = true
-            startActivityForResult(Intent.createChooser(pick, "选择图片"), REQ_PICK_ATTACHMENT)
+            startActivityForResult(Intent.createChooser(pick, "选择图片或视频"), REQ_PICK_ATTACHMENT)
         } catch (_: Throwable) {
             val fallback = Intent(Intent.ACTION_PICK, MediaStore.Images.Media.EXTERNAL_CONTENT_URI).apply {
                 type = "image/*"
@@ -369,6 +379,7 @@ class QuickAskOverlayActivity : Activity() {
                     if (attachments.size < MAX_ATTACHMENTS) {
                         val item = AttachedItem(camUri, "image/jpeg", label)
                         attachments.add(item)
+                        startBackgroundPreupload(item)
                         renderAttachmentState()
                         renderSendState()
                         loadThumbnailAsync(item)
@@ -404,11 +415,38 @@ class QuickAskOverlayActivity : Activity() {
         }
         if (newlyAdded.isNotEmpty()) {
             WebViewPrewarmer.keepAlive(applicationContext)
+            for (item in newlyAdded) {
+                startBackgroundPreupload(item)
+            }
             renderAttachmentState()
             renderSendState()
             for (item in newlyAdded) {
                 if (isImageItem(item)) loadThumbnailAsync(item)
             }
+        }
+    }
+
+    private fun startBackgroundPreupload(item: AttachedItem) {
+        if (item.preuploadKey > 0L) {
+            WebViewPrewarmer.cancelPreupload(item.preuploadKey)
+            item.preuploadKey = -1L
+        }
+        // Skip background pre-upload for videos (they may need multi-second hardware 1080p transcoding
+        // and stream directly via native FileChooser when >20MB; never block fast photo pre-uploads!).
+        if (VideoCompressor.isCandidateVideo(item.mime, item.name)) return
+        item.preuploadKey = WebViewPrewarmer.enqueuePreupload(
+            context = applicationContext,
+            uri = item.uri,
+            mime = item.mime,
+            displayName = item.name,
+        )
+    }
+
+    private fun cancelBackgroundPreupload(item: AttachedItem) {
+        val key = item.preuploadKey
+        item.preuploadKey = -1L
+        if (key > 0L) {
+            WebViewPrewarmer.cancelPreupload(key)
         }
     }
 
@@ -485,6 +523,7 @@ class QuickAskOverlayActivity : Activity() {
     }
 
     private fun removeAttachment(target: AttachedItem) {
+        cancelBackgroundPreupload(target)
         val oldThumb = target.thumb
         target.thumb = null
         attachments.remove(target)
@@ -540,6 +579,9 @@ class QuickAskOverlayActivity : Activity() {
                     }
                     setOnClickListener {
                         hideKeyboard()
+                        // User tapped thumbnail to view/modify: immediately cancel any in-flight or
+                        // already-uploaded copy inside the prewarmed Gemini composer!
+                        cancelBackgroundPreupload(item)
                         activeEditorDialog?.dismiss()
                         lateinit var openedDialog: Dialog
                         openedDialog = QuickImageEditorDialog.show(
@@ -555,6 +597,7 @@ class QuickAskOverlayActivity : Activity() {
                                 item.uri = newUri
                                 item.mime = "image/jpeg"
                                 item.thumb = newThumb
+                                startBackgroundPreupload(item)
                                 renderAttachmentState()
                                 if (oldThumb != null && oldThumb !== newThumb && !oldThumb.isRecycled) oldThumb.recycle()
                                 focusKeyboard()
@@ -566,6 +609,11 @@ class QuickAskOverlayActivity : Activity() {
                             },
                             onDismissed = {
                                 if (activeEditorDialog === openedDialog) activeEditorDialog = null
+                            },
+                            onCancelledWithoutSave = {
+                                if (!isFinishing && !isDestroyed && !submittedToMain && attachments.contains(item) && item.preuploadKey <= 0L) {
+                                    startBackgroundPreupload(item)
+                                }
                             },
                         )
                         activeEditorDialog = openedDialog
@@ -736,6 +784,13 @@ class QuickAskOverlayActivity : Activity() {
         submittedToMain = true
         val text = input.text?.toString()?.trim().orEmpty()
         val hasFiles = attachments.isNotEmpty()
+        // ALWAYS reconcile with WebViewPrewarmer even when attachments is empty (e.g. user added
+        // photos then deleted them all before sending text-only — guarantees zero leaked old photos!).
+        val preuploadedKeys = WebViewPrewarmer.reconcileForSubmit(
+            applicationContext,
+            attachments.map { it.preuploadKey },
+        )
+        val remaining = attachments.filter { it.preuploadKey !in preuploadedKeys }
         hideKeyboard()
         val launch = Intent(this, MainActivity::class.java).apply {
             action = LocalNotifier.ACTION_QUICK_ASK
@@ -744,14 +799,30 @@ class QuickAskOverlayActivity : Activity() {
             putExtra(LocalNotifier.EXTRA_MOUNT_MCP, mountMcp)
             putExtra(LocalNotifier.EXTRA_AUTO_FOCUS, text.isEmpty() && !hasFiles)
             putExtra(LocalNotifier.EXTRA_AUTO_SEND, text.isNotEmpty())
-            if (hasFiles) {
-                val first = attachments[0]
+            if (preuploadedKeys.isNotEmpty()) {
+                putExtra(LocalNotifier.EXTRA_PREUPLOADED_COUNT, preuploadedKeys.size)
+                putParcelableArrayListExtra(
+                    LocalNotifier.EXTRA_FALLBACK_ALL_ATTACH_URIS,
+                    ArrayList(attachments.map { it.uri }),
+                )
+                attachments.forEach { item ->
+                    runCatching {
+                        this@QuickAskOverlayActivity.grantUriPermission(
+                            this@QuickAskOverlayActivity.packageName,
+                            item.uri,
+                            Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                        )
+                    }
+                }
+            }
+            if (remaining.isNotEmpty()) {
+                val first = remaining[0]
                 val clip = ClipData.newRawUri("attachments", first.uri)
-                for (i in 1 until attachments.size) {
-                    clip.addItem(ClipData.Item(attachments[i].uri))
+                for (i in 1 until remaining.size) {
+                    clip.addItem(ClipData.Item(remaining[i].uri))
                 }
                 clipData = clip
-                type = if (attachments.size == 1) first.mime else "*/*"
+                type = if (remaining.size == 1) first.mime else "*/*"
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
@@ -780,6 +851,7 @@ class QuickAskOverlayActivity : Activity() {
     override fun onDestroy() {
         if (!submittedToMain && !MainActivity.isCurrentlyForeground()) {
             // Unconditionally schedule idle stop & release prewarmed WebView so Back/Home cancel leaves 0 drain.
+            WebViewPrewarmer.cancelAllPreuploads()
             WebViewPrewarmer.scheduleReleaseAfterCancel()
             EmbeddedProxyManager.scheduleIdleStop(10_000L)
         }

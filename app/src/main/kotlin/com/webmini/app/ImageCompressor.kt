@@ -48,6 +48,8 @@ internal object ImageCompressor {
     private const val JPEG_QUALITY = 88
     private const val WEBP_QUALITY = 88
     private const val MIN_SAVINGS_RATIO = 0.80 // Must shrink by >= 20%
+    private const val MAX_DECODE_PIXELS = 20_000_000L
+    private const val MAX_COPY_BYTES = 100L * 1024L * 1024L
     private const val STALE_CACHE_MS = 30L * 60L * 1000L
 
     private val SUPPORTED_MIMES = setOf(
@@ -387,6 +389,10 @@ internal object ImageCompressor {
         while ((rawW / (sample * 2)) >= reqW && (rawH / (sample * 2)) >= reqH) {
             sample *= 2
         }
+        // Guard against 108MP/200MP camera OOM while keeping full 32-bit ARGB_8888 quality.
+        while ((rawW.toLong() / sample) * (rawH.toLong() / sample) > MAX_DECODE_PIXELS && sample < 64) {
+            sample *= 2
+        }
         return sample
     }
 
@@ -473,9 +479,15 @@ internal object ImageCompressor {
             appCtx.contentResolver.openInputStream(uri)?.use { input ->
                 FileOutputStream(tmp).use { output ->
                     val buf = ByteArray(32 * 1024)
+                    var total = 0L
                     while (true) {
                         val n = input.read(buf)
                         if (n <= 0) break
+                        total += n
+                        if (total > MAX_COPY_BYTES) {
+                            runCatching { tmp.delete() }
+                            return null
+                        }
                         output.write(buf, 0, n)
                     }
                 }

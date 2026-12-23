@@ -46,6 +46,7 @@ internal object EmbeddedProxyConfig {
     private val BACKUP_TIER_REGEX = Regex("(备用|按量|backup|metered)", RegexOption.IGNORE_CASE)
     // Residential / home-broadband IPs have the lowest Google captcha risk: pin as Tier-1 primary in fallback order.
     private val RESIDENTIAL_PRIORITY_REGEX = Regex("(家宽|住宅|原生家宽)", RegexOption.IGNORE_CASE)
+    private val YAML_CTRL_REGEX = Regex("""[\r\n\t\u0000-\u001F\u007F\u0085\u2028\u2029]""")
     private val BUILTIN_TARGETS = setOf("DIRECT", "REJECT", "REJECT-DROP", "PASS", "COMPATIBLE")
 
     data class ImportResult(
@@ -119,7 +120,8 @@ internal object EmbeddedProxyConfig {
         val tpl = templateFile(context)
         if (!tpl.isFile) return null
         return try {
-            val content = tpl.readText(Charsets.UTF_8).replace(PORT_PLACEHOLDER, port.toString())
+            val content = tpl.readText(Charsets.UTF_8)
+                .replaceFirst("mixed-port: $PORT_PLACEHOLDER", "mixed-port: $port")
             val out = activeConfigFile(context)
             writePrivateAtomic(out, content)
             out
@@ -159,6 +161,15 @@ internal object EmbeddedProxyConfig {
 
     /** Compiles raw Clash YAML text into our minimal allowlist template and saves it privately. */
     fun compileAndSave(context: Context, rawYaml: String, sourceName: String): ImportResult {
+        return try {
+            compileAndSaveInternal(context, rawYaml, sourceName)
+        } catch (t: Throwable) {
+            Log.e(TAG, "EmbeddedProxyConfig compile failed", t)
+            ImportResult(false, errorMessage = "解析代理配置失败：${t.message ?: t.javaClass.simpleName}")
+        }
+    }
+
+    private fun compileAndSaveInternal(context: Context, rawYaml: String, sourceName: String): ImportResult {
         val lines = rawYaml.replace("\r\n", "\n").replace("\r", "\n").split('\n')
         val allProxies = parseProxiesSection(lines)
         if (allProxies.isEmpty()) {
@@ -200,7 +211,8 @@ internal object EmbeddedProxyConfig {
         sb.append("proxies:\n")
         for (name in selectedNames) {
             val block = allProxies[name] ?: continue
-            for (line in block) {
+            val sanitizedBlock = sanitizeProxyBlockForTemplate(block) ?: continue
+            for (line in sanitizedBlock) {
                 sb.append(line).append('\n')
             }
         }
@@ -346,9 +358,9 @@ internal object EmbeddedProxyConfig {
                 val normalized = if (afterDash.isEmpty()) "-" else "- $afterDash"
                 currentBlock.add(normalized)
             } else if (currentBlock.isNotEmpty() && itemIndent >= 0) {
-                // Shift left by exactly itemIndent so nested indentation (4, 6, 8...) stays intact!
+                // Shift left by exactly itemIndent visual columns (handles tabs safely without OOB/truncation).
                 val shifted = if (indent >= itemIndent) {
-                    raw.substring(itemIndent)
+                    stripIndentColumns(raw, itemIndent)
                 } else {
                     "  $trimmed"
                 }
@@ -385,6 +397,74 @@ internal object EmbeddedProxyConfig {
         }
         // If a list item starts with a bare "-" line, preserve standard valid YAML without altering nested maps.
         return block.toList()
+    }
+
+    /**
+     * Hardens a parsed proxy block before emitting under `proxies:` so untrusted subscription lines
+     * can never break out to indent 0 and inject top-level Mihomo keys (`allow-lan`, `dns`, `rules`,
+     * `external-controller`, `tun`, YAML document markers, or control characters).
+     */
+    private fun sanitizeProxyBlockForTemplate(block: List<String>): List<String>? {
+        if (block.isEmpty()) return null
+        val out = ArrayList<String>(block.size)
+        for (rawLine in block) {
+            // Convert tabs to 2 spaces first, then strip any embedded control characters or line separators.
+            val line = YAML_CTRL_REGEX.replace(rawLine.replace("\t", "  "), "")
+            val trimmed = line.trim()
+            if (trimmed.isEmpty() || trimmed.startsWith("#")) continue
+            // Reject YAML document / directive markers outright.
+            if (trimmed == "---" || trimmed == "..." || trimmed.startsWith("%YAML") || trimmed.startsWith("%TAG")) {
+                return null
+            }
+            if (out.isEmpty()) {
+                if (trimmed != "-" && !trimmed.startsWith("- ")) return null
+                // For single-line flow objects `- { ... }` (including multiple spaces after `-`), require balanced braces with nothing (except optional # comment) after `}`.
+                val body = trimmed.removePrefix("- ").trimStart()
+                if (trimmed.startsWith("- ") && body.startsWith("{")) {
+                    var depth = 0
+                    var inSingle = false
+                    var inDouble = false
+                    var escaped = false
+                    var closeIdx = -1
+                    for (i in body.indices) {
+                        val c = body[i]
+                        if (escaped) {
+                            escaped = false
+                            continue
+                        }
+                        if (inDouble && c == '\\') {
+                            escaped = true
+                            continue
+                        }
+                        if (!inDouble && c == '\'') inSingle = !inSingle
+                        else if (!inSingle && c == '"') inDouble = !inDouble
+                        else if (!inSingle && !inDouble) {
+                            if (c == '{') depth++
+                            else if (c == '}') {
+                                depth--
+                                if (depth < 0) return null
+                                if (depth == 0) {
+                                    closeIdx = i
+                                    break
+                                }
+                            }
+                        }
+                    }
+                    if (depth != 0 || closeIdx < 0 || inSingle || inDouble) return null
+                    val trailing = body.substring(closeIdx + 1).trim()
+                    if (trailing.isNotEmpty() && !trailing.startsWith("#")) return null
+                    out.add("- " + body.substring(0, closeIdx + 1))
+                } else {
+                    out.add(trimmed)
+                }
+            } else {
+                // Every continuation line MUST stay indented inside this list item (indent >= 2).
+                val lead = leadingIndent(line)
+                if (lead < 2) return null
+                out.add(line)
+            }
+        }
+        return out.takeIf { it.isNotEmpty() }
     }
 
     /**
@@ -638,6 +718,43 @@ internal object EmbeddedProxyConfig {
         return count
     }
 
+    /** Strips [cols] leading visual columns (treating '\t' as 2 spaces) without char-index OOB or key truncation. */
+    private fun stripIndentColumns(raw: String, cols: Int): String {
+        var consumed = 0
+        var idx = 0
+        while (idx < raw.length && consumed < cols) {
+            when (raw[idx]) {
+                ' ' -> {
+                    consumed++
+                    idx++
+                }
+                '\t' -> {
+                    if (consumed + 2 <= cols) {
+                        consumed += 2
+                        idx++
+                    } else {
+                        // Half of a 2-col tab remains as 1 leading space.
+                        return " " + raw.substring(idx + 1)
+                    }
+                }
+                else -> break
+            }
+        }
+        // Normalize any remaining leading tabs to 2 spaces so emitted YAML stays strictly valid.
+        val rest = raw.substring(idx)
+        val sb = StringBuilder(rest.length)
+        var leading = true
+        for (c in rest) {
+            if (leading && c == '\t') {
+                sb.append("  ")
+            } else {
+                leading = false
+                sb.append(c)
+            }
+        }
+        return sb.toString()
+    }
+
     private fun findClosingQuote(s: String, start: Int, quote: Char): Int {
         var i = start + 1
         while (i < s.length) {
@@ -731,7 +848,10 @@ internal object EmbeddedProxyConfig {
     private fun String.substringOrNull(start: Int, end: Int): String? =
         if (start >= 0 && end <= length && start <= end) substring(start, end) else null
 
-    private fun yamlQuote(v: String): String = "'${v.replace("'", "''")}'"
+    private fun yamlQuote(v: String): String {
+        val safe = v.replace(YAML_CTRL_REGEX, " ").trim()
+        return "'${safe.replace("'", "''")}'"
+    }
 
     private fun writePrivateAtomic(target: File, content: String) {
         val parent = target.parentFile ?: throw IllegalStateException("missing parent")

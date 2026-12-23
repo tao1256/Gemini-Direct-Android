@@ -8,10 +8,13 @@ import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
 import java.net.InetAddress
 import java.net.Proxy
+import java.net.Socket
 import java.net.URI
 import java.net.URL
 import java.net.URLDecoder
 import java.util.LinkedHashMap
+import javax.net.ssl.HttpsURLConnection
+import javax.net.ssl.SSLSocketFactory
 
 /**
  * Fetches and compiles proxy subscriptions from an HTTPS URL for the embedded Mihomo core.
@@ -95,6 +98,11 @@ internal object ProxySubscriptionFetcher {
             try {
                 // Always use direct/system network (embedded loopback core allowlists only Google/GitHub).
                 conn = URL(currentUri.toASCIIString()).openConnection(Proxy.NO_PROXY) as HttpURLConnection
+                if (conn is HttpsURLConnection) {
+                    conn.sslSocketFactory = ValidatingSslSocketFactory(
+                        SSLSocketFactory.getDefault() as SSLSocketFactory,
+                    )
+                }
                 conn.instanceFollowRedirects = false
                 conn.connectTimeout = CONNECT_TIMEOUT_MS
                 conn.readTimeout = READ_TIMEOUT_MS
@@ -148,6 +156,9 @@ internal object ProxySubscriptionFetcher {
     private fun validateHttpsTarget(uri: URI): String? {
         if (!"https".equals(uri.scheme, ignoreCase = true)) {
             return "仅支持 https:// 订阅链接"
+        }
+        if (uri.port != -1 && uri.port !in 1..65535) {
+            return "订阅链接端口无效"
         }
         val host = uri.host?.trim()?.trimEnd('.')?.lowercase().orEmpty()
         if (host.isEmpty()) return "订阅链接缺少域名"
@@ -629,5 +640,48 @@ internal object ProxySubscriptionFetcher {
         val host = clean.substring(0, lastColon).trim()
         val port = clean.substring(lastColon + 1).toIntOrNull() ?: return null
         return if (host.isNotEmpty() && port in 1..65535) Pair(host, port) else null
+    }
+
+    /**
+     * Re-validates the actual connected peer IP right before TLS handshake / HTTP request so
+     * DNS rebinding (public IP on pre-check -> loopback/RFC1918 on connect) cannot bypass SSRF guards.
+     */
+    private class ValidatingSslSocketFactory(
+        private val delegate: SSLSocketFactory,
+    ) : SSLSocketFactory() {
+
+        override fun getDefaultCipherSuites(): Array<String> = delegate.defaultCipherSuites
+
+        override fun getSupportedCipherSuites(): Array<String> = delegate.supportedCipherSuites
+
+        private fun checkSocket(s: Socket): Socket {
+            val addr = s.inetAddress
+            if (addr != null && isForbiddenAddress(addr)) {
+                runCatching { s.close() }
+                throw SecurityException("blocked rebinding target")
+            }
+            return s
+        }
+
+        override fun createSocket(s: Socket, host: String, port: Int, autoClose: Boolean): Socket {
+            checkSocket(s)
+            return checkSocket(delegate.createSocket(s, host, port, autoClose))
+        }
+
+        override fun createSocket(host: String, port: Int): Socket =
+            checkSocket(delegate.createSocket(host, port))
+
+        override fun createSocket(host: String, port: Int, localHost: InetAddress, localPort: Int): Socket =
+            checkSocket(delegate.createSocket(host, port, localHost, localPort))
+
+        override fun createSocket(host: InetAddress, port: Int): Socket {
+            if (isForbiddenAddress(host)) throw SecurityException("blocked rebinding target")
+            return checkSocket(delegate.createSocket(host, port))
+        }
+
+        override fun createSocket(address: InetAddress, port: Int, localAddress: InetAddress, localPort: Int): Socket {
+            if (isForbiddenAddress(address)) throw SecurityException("blocked rebinding target")
+            return checkSocket(delegate.createSocket(address, port, localAddress, localPort))
+        }
     }
 }

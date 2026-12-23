@@ -77,7 +77,7 @@ internal object EmbeddedProxyManager {
 
     private val idleStopRunnable = Runnable {
         Log.i(TAG, "EmbeddedProxyManager: idle timeout reached, stopping core to save power")
-        stopNow(clearWebView = false)
+        stopNow(clearWebView = true)
     }
 
     /** Pure filesystem check (0ms, NEVER triggers WebViewFactory/Chromium init). */
@@ -113,11 +113,14 @@ internal object EmbeddedProxyManager {
     }
 
     /** Returns a Java [Proxy] pointing at the active loopback core for native HttpURLConnection requests. */
-    fun javaProxy(): Proxy {
+    fun javaProxy(): Proxy = synchronized(lock) {
         val port = activePort
-        if (port <= 0) return Proxy.NO_PROXY
-        val alive = synchronized(lock) { coreProcess?.let(::isProcessAlive) == true }
-        return if (alive) Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", port)) else Proxy.NO_PROXY
+        val p = coreProcess
+        if (port > 0 && p != null && isProcessAlive(p)) {
+            Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", port))
+        } else {
+            Proxy.NO_PROXY
+        }
     }
 
     /**
@@ -395,7 +398,10 @@ internal object EmbeddedProxyManager {
                 return 0
             }
             coreProcess = proc
-            activePort = port
+            // Keep activePort = 0 until isPortListening(port) confirms Mihomo's socket is accepting connections!
+            // Setting activePort prematurely lets isWebViewProxyBoundToCurrentPort() return true when reusing
+            // lastBoundPort and fire WebView loads ~60ms before Mihomo binds the port (ERR_PROXY_CONNECTION_FAILED).
+            activePort = 0
             lastBoundPort = port
             lastError = null
         }
@@ -443,6 +449,12 @@ internal object EmbeddedProxyManager {
                 return 0
             }
             if (isPortListening(port)) {
+                synchronized(lock) {
+                    if (myGen != generation.get() || coreProcess !== proc) {
+                        return 0
+                    }
+                    activePort = port
+                }
                 val took = System.currentTimeMillis() - startedAt
                 Log.i(TAG, "EmbeddedProxyManager: core ready on 127.0.0.1:$port in ${took}ms")
                 return port

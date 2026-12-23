@@ -170,6 +170,7 @@ internal class PopupManager(private val activity: MainActivity) {
                 // skip shouldOverrideUrlLoading. It is the one reliable place to see the
                 // popup land on a foreign origin and revoke its bridge trust.
                 revokeTrustIfForeign(bridge, url)
+                bridge.updateHostOrigin(url)
                 if (NavigationPolicy.isLoginChainUrl(url)) state.loginChain = true
                 // blob: and about:blank popups (the share menu's window) never reach
                 // shouldOverrideUrlLoading, so this is their only attach trigger.
@@ -185,7 +186,13 @@ internal class PopupManager(private val activity: MainActivity) {
             override fun onPageFinished(view: WebView, url: String?) {
                 super.onPageFinished(view, url)
                 CookieManager.getInstance().flush()
-                view.evaluateJavascript(PageScripts.pageOverrides(activity), null)
+                val parsed = url?.let { runCatching { Uri.parse(it) }.getOrNull() }
+                val scheme = parsed?.scheme?.lowercase(Locale.ROOT)
+                val safeForOverrides = scheme == "blob" || scheme == "about" ||
+                    (scheme == "https" && NavigationPolicy.isAllowedHost(parsed?.host))
+                if (safeForOverrides) {
+                    view.evaluateJavascript(PageScripts.pageOverrides(activity), null)
+                }
                 if (url == null) return
                 if (NavigationPolicy.isLoginFinishedUrl(url)) {
                     state.loginChain = false // handled here, so no second reload
