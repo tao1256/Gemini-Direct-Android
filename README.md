@@ -4,11 +4,14 @@
 
 # Gemini · 免 Clash 极速安卓客户端
 
-**导入自己的 Clash YAML，内置官方 Mihomo 核心，55 ms 秒启——不占系统 VPN 槽位、状态栏无 VPN 图标、零后台耗电的 Gemini WebView 桌面壳。**
+**无需谷歌框架（GMS）· 官方 Gemini 原版无魔改不封号 · 无需手动开代理，一次配置好后直接点击秒用！**
 
-**English:** *A Gemini Android wrapper with the official MetaCubeX/mihomo core embedded — no system VPN slot, no status-bar VPN icon, ~55 ms cold core start. Import your own Clash YAML and it auto-blocks unsupported regions, pins residential nodes first, and keeps metered backups at zero traffic.*
+内置官方 Mihomo 核心，55 ms 秒启——不占系统 VPN 槽位、状态栏无 VPN 图标、零后台耗电的 Gemini 安卓桌面客户端。
+
+**English:** *No GMS / Google Play Services required · Official unmodified Gemini web client (zero third-party relay, ban-safe) · No need to toggle proxy apps manually — import your Clash YAML once, then tap and go (~55 ms cold core start, zero system VPN slot, zero background drain).*
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-3DA639?logo=opensourceinitiative&logoColor=white)](LICENSE)
+[![No GMS Required](https://img.shields.io/badge/GMS-Not%20Required-10B981?logo=android&logoColor=white)](#为什么选它--why-this-one)
 [![Latest release](https://img.shields.io/github/v/release/tao1256/Gemini-Direct-Android?logo=github&label=release)](https://github.com/tao1256/Gemini-Direct-Android/releases/latest)
 [![Android](https://img.shields.io/badge/Android-5.0%2B-3DDC84?logo=android&logoColor=white)](#从源码构建--build-from-source)
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.0.21-7F52FF?logo=kotlin&logoColor=white)](https://kotlinlang.org/)
@@ -19,10 +22,11 @@
 </div>
 
 > **一句话卖点 / One-liner**
-> 别人家的 Gemini 壳：要么裸连被地区锁，要么让你手机常驻一个抢走唯一 VPN 槽位的 Clash；
-> 本项目把官方 `MetaCubeX/mihomo` 核心**塞进 App 内部**，用 WebView `ProxyController` 做进程级代理，**55 ms 冷启动、0 VPN 图标、0 系统影响、0 后台耗电**，导入你自己的 Clash YAML 即用、开箱即开问。
+> - ✅ **无需谷歌框架（GMS）**：华为 / 鸿蒙及各类无 GMS 国产安卓手机直接安装即用；
+> - ✅ **官方 Gemini 无魔改、不封号**：原汁原味直连 `gemini.google.com` 官方网页端，不经任何第三方中转/API，安全稳定防封号；
+> - ✅ **无需手动开启代理，配置好后可直接点击使用**：首次导入自己的 Clash YAML 后永久免操心，把官方 `MetaCubeX/mihomo` 核心塞进 App 内部并用 WebView `ProxyController` 做进程级代理，**55 ms 冷启动、0 VPN 图标、0 系统影响、0 后台耗电**，以后直接点桌面图标或小组件秒开即问！
 >
-> *Other Gemini wrappers either get geo-blocked or make you run an always-on Clash that steals the single Android VPN slot. This one embeds the official mihomo core inside the app and routes only its own WebView via `ProxyController`: 55 ms cold start, no VPN icon, no system impact, no background drain. Just import your own Clash YAML.*
+> *No GMS required (works on Huawei / HarmonyOS and GMS-free devices) · Official unmodified `gemini.google.com` with zero third-party relay (safe against account bans) · No manual proxy toggling — configure your Clash YAML once, then tap the app icon or home widget for instant 55 ms startup, zero VPN icon, and zero background drain.*
 
 ---
 

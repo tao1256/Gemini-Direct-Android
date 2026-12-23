@@ -12,8 +12,10 @@
 
 ### ✨ 本次版本亮点
 
-- **免开 Clash / 零系统 VPN（55 ms 秒启）**
-  内置官方 **MetaCubeX/mihomo v1.19.35** ARM64 核心 + WebView `ProxyController`，**不占 Android 唯一 VPN 槽位、状态栏无 VPN 图标、不影响手机其他 App**。
+- **无需谷歌框架（GMS）· 官方原版无魔改、不封号**
+  不依赖 Google Play 服务（华为 / 鸿蒙及各类国产安卓机直接安装即用）；直接加载 `gemini.google.com` 官方原版网页，不经过任何第三方中转接口或魔改协议，安全稳定不封号。
+- **无需手动开启代理，配置好后可直接点击使用（55 ms 秒启 · 零系统 VPN）**
+  首次导入自己的 Clash YAML 后永久免操心，以后直接点桌面图标或小组件即可一键直达！内置官方 **MetaCubeX/mihomo v1.19.35** ARM64 核心 + WebView `ProxyController`，**不占 Android 唯一 VPN 槽位、状态栏无 VPN 图标、不影响手机其他 App**。
   实测：**内核冷启动 55–58 ms**，**原生冷启动 340–392 ms**。
 - **三层智能防风控路由**
   导入你自己的 Clash YAML 即可自动屏蔽香港 / 澳门 / 中国大陆 / 俄罗斯等 Gemini 不支持地区；自动将「家宽」住宅节点置为 **1 顺位主力**，其余主力节点设为 `lazy` 热备，按量备用节点设为 **0 流量兜底**。
@@ -63,8 +65,10 @@
 
 ### ✨ What's new in v5.4
 
-- **No Clash, no system VPN (55 ms cold start)**
-  The official **MetaCubeX/mihomo v1.19.35** ARM64 core is embedded in-process and routed through WebView `ProxyController`: it does **not** occupy Android's single VPN slot, shows **no status-bar VPN icon**, and has **zero impact on other apps**. Measured: **core cold start 55–58 ms**, **native cold start 340–392 ms**.
+- **No GMS required · Official unmodified Gemini (ban-safe)**
+  Works on Huawei / HarmonyOS and GMS-free Android devices out of the box; connects directly to official `gemini.google.com` with zero third-party API relay or client tampering, keeping your account safe.
+- **No manual proxy toggling — configure once, tap and go (55 ms start · zero VPN)**
+  Import your Clash YAML once and forget about turning proxy apps on/off forever. The official **MetaCubeX/mihomo v1.19.35** ARM64 core is embedded in-process and routed through WebView `ProxyController`: it does **not** occupy Android's single VPN slot, shows **no status-bar VPN icon**, and has **zero impact on other apps**. Measured: **core cold start 55–58 ms**, **native cold start 340–392 ms**.
 - **Three-tier anti-risk-control router**
   Import your own Clash YAML and the app auto-removes Gemini-unsupported regions (HK / MO / CN / RU), pins "家宽" residential nodes as **tier-1 primary**, keeps other primaries as `lazy` warm standbys and parks metered backup nodes at **zero-traffic fallback**.
 - **Quick-ask home-screen widget**
