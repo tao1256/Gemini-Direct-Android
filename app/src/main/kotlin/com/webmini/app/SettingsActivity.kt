@@ -32,7 +32,6 @@ class SettingsActivity : Activity() {
     private lateinit var updateStatus: TextView
     private lateinit var pageZoomValue: TextView
     private lateinit var pageZoomSeekBar: SeekBar
-    private lateinit var clashBgStopPermButton: Button
     private lateinit var embeddedProxyStatus: TextView
     private lateinit var embeddedProxySwitch: MaterialSwitch
     private lateinit var embeddedProxyImportUrlButton: Button
@@ -193,18 +192,6 @@ class SettingsActivity : Activity() {
         }
         refreshEmbeddedProxyUi()
 
-        findViewById<MaterialSwitch>(R.id.auto_clash_switch).apply {
-            isChecked = isAutoClashEnabled()
-            setOnCheckedChangeListener { _, checked ->
-                setAutoClashEnabled(checked)
-                if (!checked) ClashTaskGuardService.disarm(this@SettingsActivity)
-                Log.i(TAG, "Auto Clash Meta -> $checked")
-            }
-        }
-        clashBgStopPermButton = findViewById(R.id.clash_bg_stop_perm_button)
-        clashBgStopPermButton.setOnClickListener { openOverlayPermissionSettings() }
-        refreshClashOverlayPermButton()
-
         setupPageZoom()
         setupReloadPage()
 
@@ -242,9 +229,6 @@ class SettingsActivity : Activity() {
     override fun onResume() {
         super.onResume()
         isResumedNow = true
-        if (::clashBgStopPermButton.isInitialized) {
-            refreshClashOverlayPermButton()
-        }
         if (::embeddedProxyStatus.isInitialized) {
             refreshEmbeddedProxyUi()
         }
@@ -734,28 +718,6 @@ class SettingsActivity : Activity() {
                     }
                 }
             }
-        }
-    }
-
-    private fun refreshClashOverlayPermButton() {
-        val granted = ClashAutoBridge.canDrawOverlays(this)
-        clashBgStopPermButton.setText(
-            if (granted) R.string.clash_bg_stop_perm_granted else R.string.clash_bg_stop_perm_grant,
-        )
-        clashBgStopPermButton.alpha = if (granted) 0.72f else 1f
-    }
-
-    private fun openOverlayPermissionSettings() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
-        try {
-            startActivity(
-                Intent(
-                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                    Uri.parse("package:$packageName"),
-                ),
-            )
-        } catch (_: Throwable) {
-            runCatching { startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION)) }
         }
     }
 

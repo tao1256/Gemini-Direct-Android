@@ -65,8 +65,6 @@
     <string name="bg_notify_summary">切后台 30 秒内若回复完成或弹出工具授权，发纯本地通知提醒（锁屏隐藏正文）</string>
     <string name="quick_bar_setting_title">通知栏快捷提问横幅</string>
     <string name="quick_bar_setting_summary">下拉通知栏常驻静音横幅，支持在通知栏内直接打字提问或挂电脑提问（锁屏隐藏、零后台耗电）</string>
-    <string name="auto_clash_title">自动联动 Clash Meta</string>
-    <string name="auto_clash_summary">打开 Gemini 且未开 VPN 时自动静默开启代理；连按两次返回退出时自动关闭（不误关手动开启的代理）</string>
     <string name="quick_bar_channel_name">通知栏快捷提问横幅</string>
     <string name="quick_bar_channel_desc">常驻在通知栏的静音快捷入口，支持直接输入提问</string>
     <string name="quick_bar_title">Gemini · 快捷提问</string>
@@ -118,8 +116,6 @@
     <string name="settings_open_github">打开 GitHub 仓库</string>
     <string name="settings_apply_restart">应用并重启</string>
     <string name="settings_info_desc">信息</string>
-    <string name="clash_bg_stop_perm_grant">开启「多任务划掉自动关 Clash」权限</string>
-    <string name="clash_bg_stop_perm_granted">✓ 已开启：多任务划掉自动关 Clash</string>
     <string name="embedded_proxy_title">内置专属代理核心（免 Clash）</string>
     <string name="embedded_proxy_summary">不占系统 VPN、仅代理 Gemini、~55ms 启动、划掉即零耗电</string>
     <string name="embedded_proxy_import_url">订阅链接导入</string>

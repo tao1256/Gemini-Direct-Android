@@ -14,7 +14,6 @@
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission
         android:name="android.permission.WRITE_EXTERNAL_STORAGE"
@@ -50,7 +49,6 @@
         <package android:name="com.huawei.webview"/>
         <package android:name="us.spotco.mulch_wv"/>
         <package android:name="com.thorium.webview"/>
-        <package android:name="com.github.metacubex.clash.meta"/>
     </queries>
 
     <application
@@ -256,12 +254,6 @@
                 <action android:name="android.service.quicksettings.action.QS_TILE" />
             </intent-filter>
         </service>
-
-        <!-- Zero-CPU task-removal sentinel so swiping Gemini away in Recents can stop auto-started Clash Meta -->
-        <service
-            android:name=".ClashTaskGuardService"
-            android:exported="false"
-            android:stopWithTask="false" />
 
         <!-- Home-Screen 4x1 Pill Search Bar Widget (zero periodic wakeups) -->
         <receiver

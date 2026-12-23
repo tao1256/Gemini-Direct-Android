@@ -12,7 +12,6 @@ Lcom/webmini/app/MainActivity;
 Lcom/webmini/app/LoadingScreen;
 Lcom/webmini/app/AntigravitySplashView;
 Lcom/webmini/app/ClashAutoBridge;
-Lcom/webmini/app/ClashTaskGuardService;
 Lcom/webmini/app/EmbeddedProxyConfig;
 Lcom/webmini/app/EmbeddedProxyManager;
 Lcom/webmini/app/WebClients;
@@ -41,7 +40,6 @@ HSPLcom/webmini/app/MainActivity;->onStop()V
 HSPLcom/webmini/app/MainActivity;->setupMainWebView()V
 HSPLcom/webmini/app/MainActivity;->configureWebView(Landroid/webkit/WebSettings;)V
 HSPLcom/webmini/app/MainActivity;->dispatchPendingQuickAsk()V
-HSPLcom/webmini/app/ClashAutoBridge;->maybeStartOnForeground(Landroid/app/Activity;)Z
 HSPLcom/webmini/app/ClashAutoBridge;->isVpnActive(Landroid/content/Context;)Z
 HSPLcom/webmini/app/LoadingScreen;->startLogoAnimation()V
 HSPLcom/webmini/app/LoadingScreen;->hideNow()V
