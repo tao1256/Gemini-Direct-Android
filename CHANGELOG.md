@@ -2,6 +2,11 @@
 
 All notable changes to **Gemini Direct for Android** are documented in this file.
 
+## [v6.1.1] - 2026-12-24
+### Changed & Security
+- 移除旧版「自动联动 Clash Meta」设置开关、`ClashTaskGuardService` 与高敏感 **`SYSTEM_ALERT_WINDOW`（悬浮窗）权限**，权限清单更极简安全；保留底层轻量 `isVpnActive()` 系统 VPN 检测，手动开启外部 VPN 时内置核心自动礼让不冲突。
+- 补齐 GitHub 开源社区标准文件（`CODE_OF_CONDUCT.md`、`CONTRIBUTING.md`、`SECURITY.md`、PR 模板、规范化 `MIT LICENSE` + `NOTICE.md`）并升级高星主页文档。
+
 ## [v6.1] - 2026-12-23
 ### Added
 - **代理节点切换与实时延迟测速弹窗**：设置页内置代理卡片新增 **「节点与测速」** 入口，支持并发延迟探测、一键在「⚡ 自动优选（默认）」与任意单节点「手动锁定」间切换，并自动记忆选择；仅在 `127.0.0.1` 随机控制端口通信，且每次启动生成随机 64 位 Bearer secret 鉴权。

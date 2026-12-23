@@ -20,28 +20,3 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-
----------------------------------------------------------------------------
-Derivative work notice
-
-This repository is a modified derivative of Webmini
-(https://github.com/MrHuaweiFan/webmini), Copyright (c) 2024 Webmini,
-distributed under the MIT License reproduced above.
-
-Modifications since the upstream Webmini code base (v5.x–v6.x, 2026) are
-released under the same MIT License and include, among others: the embedded
-MetaCubeX/mihomo core integration with process-scoped WebView ProxyController
-routing, authenticated loopback node switching and latency testing, 7-day
-background subscription refresh, zero-latency home-screen widget prewarming
-with fail-closed background pre-upload/cancel, smart image / Media3 1080p
-video / OOXML Office embedded-image compression, one-tap MCP PC connector,
-multi-file system share, in-app SHA-256 + signing-certificate verified
-self-updater, and OLED / zero-standby-drain optimizations.
-
-Third-party components keep their own licenses:
-
-* MetaCubeX/mihomo (https://github.com/MetaCubeX/mihomo) — GPL-3.0. The
-  official ARM64 core binary is NOT stored in this repository; it is fetched
-  and SHA-256 verified at build time by scripts/fetch-mihomo.sh /
-  scripts/fetch-mihomo.ps1, exactly as released upstream.
-* AndroidX, AndroidX Media3, Material Components for Android — Apache-2.0.

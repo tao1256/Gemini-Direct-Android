@@ -4,7 +4,7 @@
 
 # Gemini Direct for Android
 
-**No GMS · Zero VPN Slot · 55ms Built-in Mihomo · Zero-Latency Widget Pre-Upload · Official Unmodified `gemini.google.com`**
+**No Manual Proxy Toggling · Official Unmodified Gemini (Ban-Safe) · No GMS Required · Zero-Latency Home-Screen Widget**
 
 <p>
   <a href="README.md">简体中文</a> | <strong>English</strong>
@@ -21,40 +21,45 @@
     <img src="https://img.shields.io/github/downloads/tao1256/Gemini-Direct-Android/total?style=for-the-badge&color=10B981" alt="Downloads">
   </a>
   <a href="LICENSE">
-    <img src="https://img.shields.io/badge/License-MIT-6366F1?style=for-the-badge" alt="MIT License">
+    <img src="https://img.shields.io/github/license/tao1256/Gemini-Direct-Android?style=for-the-badge&color=6366F1" alt="MIT License">
   </a>
 </p>
 
 <p>
   <img src="https://img.shields.io/badge/Android-5.0%2B-3DDC84?logo=android&logoColor=white" alt="Android 5.0+">
-  <img src="https://img.shields.io/badge/GMS-Not%20Required-10B981" alt="No GMS">
-  <img src="https://img.shields.io/badge/Zero%20VPN%20Slot-ProxyController-0EA5E9" alt="Zero VPN">
-  <img src="https://img.shields.io/badge/Core-mihomo%20v1.19.35-111827" alt="Mihomo">
-  <img src="https://img.shields.io/badge/Video-Media3%201080p-8B5CF6" alt="Media3 1080p">
+  <img src="https://img.shields.io/badge/No%20GMS-Huawei%20%2F%20HarmonyOS%20Ready-10B981" alt="No GMS">
+  <img src="https://img.shields.io/badge/Zero%20VPN%20Slot-55ms%20mihomo-0EA5E9" alt="Zero VPN">
+  <img src="https://img.shields.io/badge/Permissions-No%20Overlay%20Needed-64748B" alt="Minimal Permissions">
+  <img src="https://img.shields.io/badge/Media-1080p%20Video%20%26%20Office%20Compress-8B5CF6" alt="Media3">
   <img src="https://img.shields.io/github/actions/workflow/status/tao1256/Gemini-Direct-Android/build-apk.yml?label=CI&logo=github" alt="CI Status">
 </p>
 
-**[📥 Download Latest APK (v6.1)](https://github.com/tao1256/Gemini-Direct-Android/releases/latest)** · **[⚡ 3-Step Quick Start](#-3-step-quick-start)** · **[💻 Mobile-to-PC MCP Guide](docs/MCP_GUIDE.md)** · **[🛡️ Security & Privacy](#-security--privacy)** · **[📋 Changelog](CHANGELOG.md)**
+**[📥 Download Latest APK (v6.1.1)](https://github.com/tao1256/Gemini-Direct-Android/releases/latest)** · **[✨ Key Features](#-key-features)** · **[⚡ 3-Step Quick Start](#-3-step-quick-start)** · **[💻 Mobile-to-PC MCP](docs/MCP_GUIDE.md)** · **[🛡️ Security](#-security--privacy)** · **[📋 Changelog](CHANGELOG.md)**
 
 </div>
 
 ---
 
-> [!TIP]
-> **Official unmodified `gemini.google.com` (zero account ban risk) · Works without Google Mobile Services (Huawei / HarmonyOS / de-Googled Android ready) · Free Google accounts work out of the box (Pro / Ultra subscriptions unlock flagship models automatically) · Import your proxy subscription once and chat directly without toggling a system VPN.**
+> [!IMPORTANT]
+> ### Why Gemini Direct?
+> 1. **Zero Manual Proxy Toggling**: Import your proxy subscription once and tap to chat forever — the embedded official `mihomo` core starts in **~55 ms**, uses **zero Android VPN slots**, leaves **no status-bar VPN icon**, never affects other apps, and stops cleanly on exit.
+> 2. **Official Unmodified Gemini (Zero Ban Risk)**: Connects directly to official `gemini.google.com` with **no third-party API relays or protocol hacks**; **zero GMS required** (works on Huawei / HarmonyOS / de-Googled Android); free Google accounts work out of the box and Pro / Ultra plans unlock flagship models automatically.
+
+---
 
 ## ✨ Key Features
 
-| Module | Highlights |
-| :--- | :--- |
-| 🚀 **Zero-VPN Embedded Proxy** | Ships with the official `mihomo` core (**~55 ms cold start**) bound exclusively to WebView via AndroidX `ProxyController` — **zero Android VPN slot used, no status-bar VPN icon, zero impact on other apps**. Supports **HTTPS subscriptions (Clash YAML / Base64 / node URIs)** and local YAML import, with zero background drain after swipe-kill. |
-| 🎛️ **Node Switcher, Latency Test & Auto-Refresh (v6.1)** | Built-in **Nodes & Latency Test** dialog in Settings: test all nodes concurrently with real-time latency badges, switch between **Auto Tiered Routing** and **Manual Node Pinning** in one tap, and enable **7-day silent subscription auto-refresh** (keeps existing config untouched on failure). |
-| ⚡ **Zero-Latency Widget Chat** | Tap the home-screen widget to type or attach photos while the app silently warms up the proxy core and Gemini page in the background — sending delivers almost instantaneously, and dismissing auto-reclaims resources after 10 s. |
-| 🖼️ **Background Pre-Upload + Instant Undo** | Photos picked/captured in the widget are compressed and pre-uploaded to Gemini while you type; tapping a thumbnail to crop/annotate or hitting `×` immediately aborts the upload and removes the stale image so an unedited photo is never sent by mistake. |
-| 📤 **System Multi-Image / Multi-File Share (v6.1)** | Supports Android `ACTION_SEND_MULTIPLE`: select up to 10 photos, videos, PDFs, or Office docs from Gallery / Files and share directly to **Send to Gemini** with automatic smart compression and batch injection. |
-| 🎬 **Smart HD Media Compression** | **Images**: `>450 KB` compressed to sharp 2560px (long-screenshot protection, 32-bit color);<br>**Videos**: `>12 MB` hardware-transcoded via Jetpack Media3 to crisp **1080p** HEVC/H.264 (with HDR→SDR & 80%–90%+ size reduction);<br>**Office**: `>3 MB` `.pptx`/`.docx`/`.xlsx` compresses embedded images only — **100% lossless for text, formulas, charts, and layout**. |
-| 💻 **One-Tap `@MCP` PC Control** | Configure your custom Gemini web MCP connector name in Settings and tap the 💻 icon in the composer or widget to attach `@ConnectorName` in one tap. Full guide: [MCP Setup Guide](docs/MCP_GUIDE.md). |
-| 🔄 **In-App Proxy Updates with Notification Progress (v6.1)** | Check and download GitHub releases directly through the embedded proxy with a **live notification progress bar + Cancel action**, strict **SHA-256 + signing certificate verification**, and seamless in-place upgrade. |
+| | Feature | What You Get |
+| :---: | :--- | :--- |
+| ⚡ | **Zero-Latency Home-Screen Widget** | Tap the widget to type or attach photos while the app silently warms up the proxy core and Gemini page in the background — hitting Send delivers almost instantaneously, and dismissing reclaims everything after 10 s with zero standby drain. |
+| 🖼️ | **Background Pre-Upload + Instant Undo** | Photos selected or captured in the widget are HD-compressed and pre-uploaded while you type; tapping a thumbnail to crop/annotate or hitting `×` immediately aborts and removes the old image (fail-closed reload if unconfirmed) so unedited images never leak. |
+| 🚀 | **Configure Once, Zero VPN Slot** | Supports **HTTPS subscriptions (Clash YAML / Base64 / `vmess` / `vless` / `trojan` / `ss` / `hy2`)** and local YAML; process-scoped `ProxyController` routing automatically yields whenever you manually enable an external system VPN. |
+| 🎛️ | **Node Switcher, Latency Test & 7-Day Auto-Refresh** | Built-in **Nodes & Latency Test** dialog in Settings: concurrent latency badges, one-tap switch between **Auto Tiered Routing** (Residential → Non-HK/MO → `HKMO-AI` hot backup → Metered) and **Manual Pinning**, plus optional **7-day silent subscription refresh**. |
+| 🎬 | **Smart HD Media Compression** | **Images**: `>450 KB` → crisp 2560px (1440px tall-screenshot guard, 32-bit color, ~10× faster);<br>**Videos**: `>12 MB` → Jetpack Media3 hardware **1080p** HEVC/H.264 (+ HDR→SDR, 80%–90%+ smaller);<br>**Office**: `>3 MB` `.pptx`/`.docx`/`.xlsx` → compresses embedded media only (**100% lossless text, formulas, charts & layout**). |
+| 💻 | **One-Tap `@MCP` PC Control** | Set your Gemini web MCP connector name in Settings and tap 💻 in the composer or widget to attach `@ConnectorName` in one tap ([Setup Guide](docs/MCP_GUIDE.md)). |
+| 📤 | **Multi-File System Share** | Full `ACTION_SEND_MULTIPLE` support: share up to **10** images, videos, PDFs, or Office files directly from Gallery / Files into Gemini with automatic batch compression. |
+| 🔄 | **In-App Proxy Updates with Notification Progress** | Update directly from Settings over the embedded proxy with a **live notification progress bar + Cancel action**, proxy kept alive until finished, and strict **SHA-256 + signing certificate verification**. |
+| 🔋 | **Minimal Permissions & Zero Standby Drain** | **No GMS, no VPN slot, no overlay permission** (`SYSTEM_ALERT_WINDOW` removed in `v6.1.1`); 2 s JS freeze + 90 s idle core shutdown. |
 
 ---
 
@@ -62,45 +67,33 @@
 
 ```mermaid
 flowchart LR
-    A["📱 Home Widget / System Share / App"] --> B["⚡ Silent Pre-Warm & Pre-Upload"]
+    A["📱 Home Widget / System Share / App"] --> B["⚡ Silent Pre-Warm & Pre-Upload\n(Instant Fail-Closed Cancel)"]
     A --> C["🗜️ Local Smart Compression\nImage 2560px · Video 1080p · Office Media"]
     B --> D["🌐 Chromium WebView\n(Process-level ProxyController · 0 VPN Slot)"]
     C --> B
     D -->|"Allowlisted Domains Only\n127.0.0.1 Ephemeral Port"| E["🛡️ Embedded mihomo Core\n(55ms Start · Bearer Auth · MATCH,REJECT)"]
-    E -->|"GEMINI-SELECT\nAuto Tiered / Manual Pin"| F["✨ Official gemini.google.com\n(Unmodified · @MCP Ready)"]
+    E -->|"GEMINI-SELECT\nAuto Tiered / Manual Pin"| F["✨ Official gemini.google.com\n(Unmodified · Ban-Safe · @MCP)"]
 ```
 
 ---
 
 ## ⚡ 3-Step Quick Start
 
-### Step 1 · Install APK
-Download `Gemini-v6.1.apk` from [Latest Releases](https://github.com/tao1256/Gemini-Direct-Android/releases/latest) and install directly (Android 5.0+, ARM64 devices automatically enable the embedded core).
-
-### Step 2 · Import Your Proxy Subscription Once
-1. Long-press the **Gemini** app icon → tap **Gemini Settings**;
-2. In **Network & Embedded Proxy**, choose either:
-   - **Import from Subscription URL**: paste your `https://` subscription link (supports Clash YAML and Base64 / `vmess` / `vless` / `trojan` / `ss` / `hy2` URIs), with optional **7-day silent auto-refresh**;
-   - **Import YAML File**: pick a local Clash YAML file;
-3. Tap **Nodes & Latency Test** anytime to inspect latencies or pin a specific node; otherwise automatic 4-tier routing (Residential → Non-HK/MO Primary → `HKMO-AI` Hot Backup → Metered Backup) handles failover automatically.
-
-### Step 3 · Chat, Add Widget & Stay Updated
-- Return to the main screen and sign in with your Google account;
-- Add the **Gemini Quick-Ask Bar** widget to your home screen for zero-latency chat, multi-file pre-upload, crop/doodle, and one-tap `@MCP`;
-- Update effortlessly via **Settings → Check for Updates** with live notification progress and automatic signature verification.
+1. **Install APK**: Download `Gemini-v6.1.1.apk` from [Latest Releases](https://github.com/tao1256/Gemini-Direct-Android/releases/latest) (Android 5.0+, ARM64 devices auto-enable the embedded core).
+2. **Import Subscription Once**: Long-press the app icon → **Gemini Settings** → **Network & Embedded Proxy** → paste your `https://` subscription URL or pick a local Clash YAML. Use **Nodes & Latency Test** anytime to benchmark or pin a node.
+3. **Chat & Add Widget**: Sign in with your Google account, add the **Gemini Quick-Ask Bar** widget to your home screen, and stay up to date via **Settings → Check for Updates**.
 
 ---
 
 ## 🛡️ Security & Privacy
 
-| Defense | Implementation |
-| :--- | :--- |
-| **Zero Built-in Nodes or Credentials** | Public source code and release APKs contain **no proxy nodes, accounts, or secrets** — only user-imported configs are processed locally. |
-| **Private No-Backup Storage** | Proxy configs live solely in `noBackupFilesDir/embedded_proxy/` (`0600`, `allowBackup="false"`, excluded from FileProvider). |
-| **Loopback-Only Isolation & Bearer Auth** | Embedded `mihomo` binds only to `127.0.0.1` ephemeral ports (`allow-lan: false`), enforces a strict Google/Gemini/GitHub domain allowlist (`MATCH,REJECT`), and protects its local REST controller with a per-launch `SecureRandom` 64-char hex Bearer secret (`network_security_config` permits cleartext strictly for `127.0.0.1` / `localhost`). |
-| **Anti-SSRF & DNS Rebinding** | Subscription fetching enforces HTTPS only, blocks loopback/RFC1918/CGNAT/IPv6-mapped ranges on every redirect hop, and re-validates peer IPs before TLS handshake. |
-| **External Share URI Allowlist** | Both `ACTION_SEND` and `ACTION_SEND_MULTIPLE` enforce `content://`-only URIs, reject own-UID / own-FileProvider URIs, and cap external shares at 10 files (250 MB/file). |
-| **Dual APK Integrity Verification** | In-app updates verify GitHub API **SHA-256 + matching APK signing certificate + package name** and prefer the system installer. |
+See [SECURITY.md](SECURITY.md) for our vulnerability disclosure policy and full threat model:
+
+- **Zero Built-in Nodes / Credentials**: Public source and APKs ship zero proxy servers or secrets.
+- **No-Backup Private Storage**: Imported configs live exclusively in `noBackupFilesDir/embedded_proxy/` (`0600`, `allowBackup="false"`).
+- **Authenticated Loopback Control Plane**: `mihomo` binds strictly to `127.0.0.1` ephemeral ports (`allow-lan: false`), protects its REST API with a per-launch 64-char `SecureRandom` Bearer secret, and enforces a strict domain allowlist + `MATCH,REJECT`.
+- **Anti-SSRF & DNS Rebinding**: HTTPS-only subscription fetching with per-hop private-IP filtering + pre-TLS peer IP re-validation.
+- **Hardened External Share & Dual APK Verification**: External shares accept `content://` only (rejecting `file://` and own-UID providers, capped at 10 files / 250 MB); updates require matching GitHub SHA-256 + APK signing certificate + package name.
 
 ---
 
@@ -113,16 +106,13 @@ Download `Gemini-v6.1.apk` from [Latest Releases](https://github.com/tao1256/Gem
 git clone https://github.com/tao1256/Gemini-Direct-Android.git
 cd Gemini-Direct-Android
 
-# 1. Fetch & SHA-256 verify official MetaCubeX/mihomo v1.19.35 ARM64 core
 bash scripts/fetch-mihomo.sh
-# Windows:
-# powershell -ExecutionPolicy Bypass -File scripts/fetch-mihomo.ps1
+# Windows: powershell -ExecutionPolicy Bypass -File scripts/fetch-mihomo.ps1
 
-# 2. Build Debug APK
 ./gradlew assembleDebug
 ```
 
-See [BUILD.md](BUILD.md) for signed release builds.
+See [BUILD.md](BUILD.md) and [CONTRIBUTING.md](CONTRIBUTING.md).
 
 </details>
 
@@ -131,12 +121,21 @@ See [BUILD.md](BUILD.md) for signed release builds.
 ## 🙏 Credits & License
 
 - **[Webmini](https://github.com/MrHuaweiFan/webmini)** & **[WebGPT](https://github.com/MrHuaweiFan/WebGPT)** (MIT) — WebView container foundation.
-- **[MetaCubeX/mihomo](https://github.com/MetaCubeX/mihomo)** (GPL-3.0) — Unmodified official core downloaded and verified at build time.
-- **[AndroidX Media3](https://github.com/androidx/media)** (Apache-2.0) — Hardware-accelerated 1080p video compression.
-- Licensed under the **[MIT License](LICENSE)**.
+- **[MetaCubeX/mihomo](https://github.com/MetaCubeX/mihomo)** (GPL-3.0) — Unmodified official core downloaded & verified at build time.
+- **[AndroidX Media3](https://github.com/androidx/media)** (Apache-2.0) — Hardware 1080p video compression.
+- Licensed under **[MIT License](LICENSE)** (see [NOTICE.md](NOTICE.md) for derivative & third-party notices).
 
 ---
 
 <div align="center">
-<sub>Disclaimer: Independent unofficial open-source client not affiliated with Google LLC. Loads the official public <code>gemini.google.com</code> web app inside WebView. No proxy nodes or network services are provided; use only legally obtained network credentials in compliance with local laws.</sub>
+
+### ⭐ Found this useful? Give it a Star!
+
+<a href="https://star-history.com/#tao1256/Gemini-Direct-Android&Date">
+  <img src="https://api.star-history.com/svg?repos=tao1256/Gemini-Direct-Android&type=Date" width="520" alt="Star History Chart">
+</a>
+
+<br><br>
+<sub>Disclaimer: Independent unofficial open-source client not affiliated with Google LLC. Loads official public <code>gemini.google.com</code> inside WebView. No proxy services are provided; use only legally obtained network credentials.</sub>
+
 </div>
