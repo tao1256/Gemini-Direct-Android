@@ -4,9 +4,9 @@
 
 # Gemini Direct for Android
 
-**无需谷歌框架 · 无需 Google 会员（免费可用，有会员可用更好模型） · 官方原版无魔改不封号 · 无需手动开代理，一次配好直接点开秒用 · 小组件输入后台静默加载 0 延迟对话**
+**无需谷歌框架 · 无需 Google 会员（免费可用，有会员可用更好模型） · 官方原版无魔改不封号 · 无需手动开代理，一次配好直接点开秒用 · 使用小组件可 0 延迟与 Gemini 对话**
 
-*No GMS Required · Free Google Account Ready (Pro/Ultra unlocks stronger models) · Official Unmodified Gemini (Ban-Safe) · Configure Once, Tap & Go · Zero-Latency Silent Widget Preloading*
+*No GMS Required · Free Google Account Ready (Pro/Ultra unlocks stronger models) · Official Unmodified Gemini (Ban-Safe) · Configure Once, Tap & Go · Zero-Latency Gemini Chat via Home Widget*
 
 <p>
   <a href="https://github.com/tao1256/Gemini-Direct-Android/releases/latest">
@@ -47,7 +47,7 @@
 - ✅ **无需 Google 会员也能用（有会员可使用更好的模型）**：普通免费 Google 账号直接登录即可畅用官方 Gemini 网页版；如果你开通了 Google AI Pro / Ultra 会员，同样原生解锁全部更强旗舰模型与更高额度。
 - ✅ **官方 Gemini 原版无魔改、不封号**：直连 `gemini.google.com` 官方原版页面，不经任何第三方 API 中转站，不改账号协议，安全稳健防风控。
 - ✅ **无需手动开启代理，配置好后可直接点击使用**：在设置里粘贴一次**订阅链接（URL）**或导入 **YAML**，以后彻底告别来回切 Clash——内置官方 `mihomo` 核心 **55 ms 秒启**，不占系统 VPN 槽位、状态栏无 VPN 图标、不影响手机其他 App，划掉即零耗电。
-- ✅ **小组件输入后台静默加载 Gemini，0 延迟对话**：主屏点开极光小组件开始打字或选图时，后台已无感静默拉起内置核心、预热 Chromium 并将 `gemini.google.com` 主页提前加载就绪，手指点「发送」瞬间接管直发，真正做到 **0 延迟对话**；中途取消 10 秒自动销毁释放，零后台偷电。
+- ✅ **使用小组件可 0 延迟与 Gemini 对话**：主屏点开极光小组件开始打字或选图时，后台已无感静默拉起内置核心、预热 Chromium 并将 `gemini.google.com` 主页提前加载就绪，手指点「发送」瞬间接管直发，真正做到 **0 延迟对话**；中途取消 10 秒自动销毁释放，零后台偷电。
 - ✅ **应用内代理直连检查 & 一键下载更新**：检查更新与下载 GitHub Release 安装包全程自动走内置代理并强校验 SHA-256，免开 Clash 也能一键下载覆盖升级。
 - ✅ **高清防糊大图秒传**：自动优化 `> 450 KB` 的大照片与长截图（普通照片 2560px / 长截图短边保护 1440px 防压扁文字 / 32-bit 零色带 / JPEG 88），6–10 MB 原图缩至 300–600 KB 提速 **10 倍**，文档与视频原样发送，设置内可一键开关。
 - ✅ **一键挂载自定义 `@MCP` 远程控电脑**：设置里填入你的 MCP 连接器名称（如 `我的电脑`、`助手`），点输入框左上角或小组件电脑图标 💻 即可秒挂对应 `@名称`，附保姆级 [MCP 连接教程](docs/MCP_GUIDE.md)。
@@ -65,7 +65,7 @@
 | **状态栏 VPN 图标 / 影响其他 App** | **0 图标 · 0 影响** | 无 | 有图标 · 影响全局网络 |
 | **代理启动速度（S20+ 实测）** | **55–58 ms** | — | 1.5–4 秒 |
 | **订阅导入方式** | **HTTPS 订阅链接（Clash/Base64）+ 本地 YAML** | 无 | 需在另一款软件维护 |
-| **桌面小组件极速提问** | **输入时后台静默加载 Gemini · 0 延迟对话 + 10 附件涂鸦裁剪** | 无 | 无 |
+| **桌面小组件极速提问** | **使用小组件可 0 延迟与 Gemini 对话 + 10 附件涂鸦裁剪** | 无 | 无 |
 | **应用内免代理更新** | **内置代理直连 GitHub 检查与下载 + SHA-256 校验一键安装** | 需手开代理去网页下 | 需开全局代理 |
 | **手机原图上传速度** | **高清智能压缩（提速 ~10×，文字不糊）** | 原图慢传 | 原图慢传 |
 | **后台待机耗电** | **2s 冻 JS + 90s 停核 + 划掉零残留** | 视实现 | 后台常驻耗电 |
