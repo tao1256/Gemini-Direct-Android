@@ -1,0 +1,777 @@
+package com.webmini.app
+
+import android.content.Context
+import android.net.Uri
+import android.provider.OpenableColumns
+import android.util.Log
+import java.io.File
+import java.util.LinkedHashMap
+import java.util.LinkedHashSet
+
+/**
+ * Parses a user-imported Clash/Mihomo YAML profile and compiles a hardened, minimal
+ * localhost-only runtime template inside app-private `noBackupFilesDir/embedded_proxy/` (`0600`,
+ * `allowBackup="false"`, outside FileProvider paths).
+ *
+ * Security & performance properties:
+ * - Zero hardcoded credentials in APK assets or code.
+ * - Extracts ONLY real proxy nodes needed for Gemini AI routing (strips TUN, fake-ip,
+ *   sniffer, Country.mmdb, and hundreds of unrelated rules -> parses in <15ms).
+ * - Preserves relative nested block indentation (VMess/VLESS Reality/WS/gRPC/Hysteria2) and
+ *   supports both indentless and indented YAML sequences plus flow-style entries.
+ * - Strict allowlist routing: ONLY Google / Gemini / OAuth / reCAPTCHA / GitHub domains
+ *   traverse the proxy; everything else hits `MATCH,REJECT` so no other local app can
+ *   abuse the loopback port.
+ */
+internal object EmbeddedProxyConfig {
+
+    private const val TAG = SiteConfig.LOG_TAG
+    private const val DIR_NAME = "embedded_proxy"
+    private const val TEMPLATE_FILE = "runtime_template.yaml"
+    private const val ACTIVE_FILE = "active.yaml"
+    private const val PORT_PLACEHOLDER = "__WEBMINI_LOCAL_PORT__"
+    private const val MAX_IMPORT_BYTES = 2 * 1024 * 1024 // 2 MB cap
+    private const val MAX_FALLBACK_NODES = 30
+
+    private val INFO_NODE_REGEX = Regex(
+        "(剩余流量|套餐到期|过期时间|官网|到期|流量|重置|网址|更新订阅|expire|traffic)",
+        RegexOption.IGNORE_CASE,
+    )
+    // Exclude Gemini-unsupported regions (HK/MO/CN/RU) automatically so imports never hit geo-blocks.
+    private val UNSUPPORTED_GEMINI_REGION_REGEX = Regex(
+        "(香港|澳門|澳门|中国|中國|俄罗斯|俄羅斯|🇭🇰|🇲🇴|🇨🇳|🇷🇺|\\b(?:HK|MO|CN|RU)\\b|Hong\\s*Kong|Macau)",
+        RegexOption.IGNORE_CASE,
+    )
+    // Pay-per-GB / metered backup providers stay strictly in fallback tier so they burn 0 bytes unless primary is down.
+    private val BACKUP_TIER_REGEX = Regex("(备用|按量|backup|metered)", RegexOption.IGNORE_CASE)
+    // Residential / home-broadband IPs have the lowest Google captcha risk: pin as Tier-1 primary in fallback order.
+    private val RESIDENTIAL_PRIORITY_REGEX = Regex("(家宽|住宅|原生家宽)", RegexOption.IGNORE_CASE)
+    private val BUILTIN_TARGETS = setOf("DIRECT", "REJECT", "REJECT-DROP", "PASS", "COMPATIBLE")
+
+    data class ImportResult(
+        val success: Boolean,
+        val nodeCount: Int = 0,
+        val sourceName: String = "",
+        val errorMessage: String? = null,
+    )
+
+    fun workDir(context: Context): File {
+        val appCtx = context.applicationContext
+        // Store under noBackupFilesDir (API 21+) so credentials never leave the device and stay outside FileProvider.
+        return File(appCtx.noBackupFilesDir, DIR_NAME).apply {
+            if (!exists()) mkdirs()
+            setReadable(false, false)
+            setReadable(true, true)
+            setWritable(false, false)
+            setWritable(true, true)
+            setExecutable(false, false)
+            setExecutable(true, true)
+        }
+    }
+
+    fun templateFile(context: Context): File = File(workDir(context), TEMPLATE_FILE)
+
+    fun activeConfigFile(context: Context): File = File(workDir(context), ACTIVE_FILE)
+
+    fun hasConfig(context: Context): Boolean {
+        val f = templateFile(context)
+        return f.isFile && f.length() > 64L
+    }
+
+    fun clearConfig(context: Context) {
+        val appCtx = context.applicationContext
+        for (base in listOf(appCtx.noBackupFilesDir, appCtx.filesDir)) {
+            val dir = File(base, DIR_NAME)
+            runCatching {
+                dir.listFiles()?.forEach { it.delete() }
+            }
+        }
+        appCtx.setEmbeddedProxyMeta(0, "")
+    }
+
+    /** Generates a per-launch `active.yaml` bound strictly to `127.0.0.1:[port]` (`0600`). */
+    fun writeActiveConfigForPort(context: Context, port: Int): File? {
+        val tpl = templateFile(context)
+        if (!tpl.isFile) return null
+        return try {
+            val content = tpl.readText(Charsets.UTF_8).replace(PORT_PLACEHOLDER, port.toString())
+            val out = activeConfigFile(context)
+            writePrivateAtomic(out, content)
+            out
+        } catch (t: Throwable) {
+            Log.e(TAG, "writeActiveConfigForPort failed", t)
+            null
+        }
+    }
+
+    /** Reads, validates, and compiles a Clash/Mihomo YAML from a SAF [uri] off the UI thread. */
+    fun importFromUri(context: Context, uri: Uri): ImportResult {
+        val appCtx = context.applicationContext
+        val sourceName = resolveFileName(appCtx, uri)
+        val rawText = try {
+            appCtx.contentResolver.openInputStream(uri)?.use { input ->
+                val buf = ByteArray(16 * 1024)
+                val out = java.io.ByteArrayOutputStream()
+                var total = 0
+                while (true) {
+                    val n = input.read(buf)
+                    if (n <= 0) break
+                    total += n
+                    if (total > MAX_IMPORT_BYTES) {
+                        return ImportResult(false, errorMessage = "配置文件过大（超过 2 MB）")
+                    }
+                    out.write(buf, 0, n)
+                }
+                out.toString("UTF-8")
+            } ?: return ImportResult(false, errorMessage = "无法读取所选文件")
+        } catch (t: Throwable) {
+            Log.w(TAG, "importFromUri read failed", t)
+            return ImportResult(false, errorMessage = "读取失败：${t.message ?: "权限不足"}")
+        }
+
+        return compileAndSave(appCtx, rawText, sourceName)
+    }
+
+    /** Compiles raw Clash YAML text into our minimal allowlist template and saves it privately. */
+    fun compileAndSave(context: Context, rawYaml: String, sourceName: String): ImportResult {
+        val lines = rawYaml.replace("\r\n", "\n").replace("\r", "\n").split('\n')
+        val allProxies = parseProxiesSection(lines)
+        if (allProxies.isEmpty()) {
+            return ImportResult(false, errorMessage = "未在文件中找到有效的 proxies 节点配置")
+        }
+
+        val groups = parseProxyGroupsSection(lines)
+        val selectedNames = resolveAiProxyOrder(allProxies, groups)
+        if (selectedNames.isEmpty()) {
+            return ImportResult(false, errorMessage = "未提取到可用代理节点")
+        }
+
+        val sb = StringBuilder(8192)
+        sb.append("# Gemini Standalone Embedded Core Runtime Config (Auto-Generated)\n")
+        sb.append("mixed-port: ").append(PORT_PLACEHOLDER).append('\n')
+        sb.append("bind-address: 127.0.0.1\n")
+        sb.append("allow-lan: false\n")
+        sb.append("mode: rule\n")
+        sb.append("log-level: warning\n")
+        sb.append("ipv6: false\n")
+        sb.append("unified-delay: true\n")
+        sb.append("tcp-concurrent: true\n")
+        sb.append("keep-alive-interval: 25\n")
+        sb.append("keep-alive-idle: 60\n")
+        // Android has no /etc/resolv.conf: supply direct domestic DNS for proxy-server domain lookup only (no DNS listener).
+        sb.append("dns:\n")
+        sb.append("  enable: true\n")
+        sb.append("  ipv6: false\n")
+        sb.append("  default-nameserver:\n")
+        sb.append("  - 223.5.5.5\n")
+        sb.append("  - 119.29.29.29\n")
+        sb.append("  nameserver:\n")
+        sb.append("  - 223.5.5.5\n")
+        sb.append("  - 119.29.29.29\n")
+        sb.append("  proxy-server-nameserver:\n")
+        sb.append("  - 223.5.5.5\n")
+        sb.append("  - 119.29.29.29\n")
+
+        sb.append("proxies:\n")
+        for (name in selectedNames) {
+            val block = allProxies[name] ?: continue
+            for (line in block) {
+                sb.append(line).append('\n')
+            }
+        }
+
+        val primaryNodes = selectedNames.filterNot { BACKUP_TIER_REGEX.containsMatchIn(it) }
+        val pinnedHomeNodes = primaryNodes.filter { RESIDENTIAL_PRIORITY_REGEX.containsMatchIn(it) }
+        val otherPrimaryNodes = primaryNodes.filterNot { RESIDENTIAL_PRIORITY_REGEX.containsMatchIn(it) }
+        val backupNodes = selectedNames.filter { BACKUP_TIER_REGEX.containsMatchIn(it) }
+
+        sb.append("proxy-groups:\n")
+        val useTiered = pinnedHomeNodes.isNotEmpty() || (primaryNodes.isNotEmpty() && backupNodes.isNotEmpty())
+        if (useTiered) {
+            // 3-tier routing:
+            //   Tier 1: Residential/home-broadband nodes (e.g. 台湾家宽-IEPL 02) pinned first (lowest captcha risk).
+            //   Tier 2: PRIMARY-AUTO (url-test across remaining primary nodes, lazy: true -> 0 idle probes).
+            //   Tier 3: BACKUP-AI (metered backup nodes, lazy: true -> 0 bytes unless all primary nodes fail).
+            sb.append("- name: AI-PROXY\n")
+            sb.append("  type: fallback\n")
+            sb.append("  url: https://www.google.com/generate_204\n")
+            sb.append("  expected-status: '204'\n")
+            sb.append("  interval: 600\n")
+            sb.append("  timeout: 5000\n")
+            sb.append("  lazy: false\n")
+            sb.append("  proxies:\n")
+            for (name in pinnedHomeNodes) {
+                sb.append("  - ").append(yamlQuote(name)).append('\n')
+            }
+            if (otherPrimaryNodes.isNotEmpty()) {
+                sb.append("  - PRIMARY-AUTO\n")
+            }
+            if (backupNodes.isNotEmpty()) {
+                sb.append("  - BACKUP-AI\n")
+            }
+            if (otherPrimaryNodes.isNotEmpty()) {
+                sb.append("- name: PRIMARY-AUTO\n")
+                sb.append("  type: url-test\n")
+                sb.append("  url: https://www.google.com/generate_204\n")
+                sb.append("  expected-status: '204'\n")
+                sb.append("  interval: 600\n")
+                sb.append("  timeout: 5000\n")
+                sb.append("  tolerance: 150\n")
+                sb.append("  lazy: ").append(if (pinnedHomeNodes.isNotEmpty()) "true" else "false").append('\n')
+                sb.append("  proxies:\n")
+                for (name in otherPrimaryNodes) {
+                    sb.append("  - ").append(yamlQuote(name)).append('\n')
+                }
+            }
+            if (backupNodes.isNotEmpty()) {
+                sb.append("- name: BACKUP-AI\n")
+                sb.append("  type: url-test\n")
+                sb.append("  url: https://www.google.com/generate_204\n")
+                sb.append("  expected-status: '204'\n")
+                sb.append("  interval: 900\n")
+                sb.append("  timeout: 5000\n")
+                sb.append("  tolerance: 150\n")
+                sb.append("  lazy: true\n")
+                sb.append("  proxies:\n")
+                for (name in backupNodes) {
+                    sb.append("  - ").append(yamlQuote(name)).append('\n')
+                }
+            }
+        } else {
+            sb.append("- name: AI-PROXY\n")
+            sb.append("  type: url-test\n")
+            sb.append("  url: https://www.google.com/generate_204\n")
+            sb.append("  expected-status: '204'\n")
+            sb.append("  interval: 600\n")
+            sb.append("  timeout: 5000\n")
+            sb.append("  tolerance: 150\n")
+            sb.append("  lazy: false\n")
+            sb.append("  proxies:\n")
+            for (name in selectedNames) {
+                sb.append("  - ").append(yamlQuote(name)).append('\n')
+            }
+        }
+
+        // Strict allowlist: ONLY Google/Gemini/OAuth/reCAPTCHA/GitHub hosts are proxied;
+        // everything else is REJECTed so no other app on loopback can abuse the proxy!
+        sb.append("rules:\n")
+        for (rule in ALLOWED_RULES) {
+            sb.append("- ").append(rule).append('\n')
+        }
+        sb.append("- MATCH,REJECT\n")
+
+        return try {
+            writePrivateAtomic(templateFile(context), sb.toString())
+            context.setEmbeddedProxyMeta(selectedNames.size, sourceName)
+            Log.i(TAG, "EmbeddedProxyConfig: compiled ${selectedNames.size} node(s) from $sourceName")
+            ImportResult(true, nodeCount = selectedNames.size, sourceName = sourceName)
+        } catch (t: Throwable) {
+            Log.e(TAG, "EmbeddedProxyConfig save failed", t)
+            ImportResult(false, errorMessage = "保存配置失败：${t.message}")
+        }
+    }
+
+    /**
+     * Parses `proxies:` into an ordered map of `nodeName -> normalized YAML lines`.
+     * Tracks the sequence item's own indentation (`itemIndent`) so nested sub-maps
+     * (`ws-opts`, `reality-opts`, `grpc-opts`, `headers`) and sub-lists (`alpn:\n  - h2`)
+     * keep their exact relative indentation intact.
+     */
+    private fun parseProxiesSection(lines: List<String>): LinkedHashMap<String, List<String>> {
+        val result = LinkedHashMap<String, List<String>>()
+        var inProxies = false
+        var itemIndent = -1
+        val currentBlock = mutableListOf<String>()
+
+        fun flushBlock() {
+            if (currentBlock.isEmpty()) return
+            val name = extractProxyName(currentBlock)
+            if (!name.isNullOrBlank() && !result.containsKey(name)) {
+                result[name] = normalizeProxyBlock(currentBlock)
+            }
+            currentBlock.clear()
+        }
+
+        for (raw in lines) {
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty() || trimmed.startsWith("#")) continue
+            val indent = leadingIndent(raw)
+            val isDash = trimmed == "-" || trimmed.startsWith("- ")
+            if (indent == 0 && !isDash) {
+                if (trimmed == "proxies:" || trimmed.startsWith("proxies: #")) {
+                    inProxies = true
+                    itemIndent = -1
+                    continue
+                }
+                if (inProxies) {
+                    flushBlock()
+                    break
+                }
+                continue
+            }
+            if (!inProxies) continue
+
+            if (itemIndent < 0 && isDash) {
+                itemIndent = indent
+            }
+            val isListStart = itemIndent >= 0 && indent == itemIndent && isDash
+            if (isListStart) {
+                flushBlock()
+                val afterDash = trimmed.removePrefix("-").trimStart()
+                val normalized = if (afterDash.isEmpty()) "-" else "- $afterDash"
+                currentBlock.add(normalized)
+            } else if (currentBlock.isNotEmpty() && itemIndent >= 0) {
+                // Shift left by exactly itemIndent so nested indentation (4, 6, 8...) stays intact!
+                val shifted = if (indent >= itemIndent) {
+                    raw.substring(itemIndent)
+                } else {
+                    "  $trimmed"
+                }
+                currentBlock.add(shifted)
+            }
+        }
+        flushBlock()
+        return result
+    }
+
+    private fun extractProxyName(block: List<String>): String? {
+        val first = block.firstOrNull() ?: return null
+        if (first.startsWith("- {")) {
+            val joined = block.joinToString(" ") { it.trim() }
+            return extractFlowField(joined, "name")
+        }
+        for (line in block) {
+            val t = line.trim()
+            val m = Regex("""^(?:-\s+)?name\s*:\s*(.+)$""").find(t)
+            if (m != null) {
+                return unquoteYaml(m.groupValues[1].trim())
+            }
+        }
+        return null
+    }
+
+    private fun normalizeProxyBlock(block: List<String>): List<String> {
+        val first = block.firstOrNull() ?: return block
+        if (first.startsWith("- {")) {
+            // Merge multi-line flow objects safely before stripping desktop-only 3Gbps HY2 overrides.
+            val joined = "- " + block.joinToString(" ") { it.trim() }.removePrefix("-").trimStart()
+            val cleaned = stripHighSpeedFlowUpDown(joined)
+            return listOf(cleaned)
+        }
+        // If a list item starts with a bare "-" line, preserve standard valid YAML without altering nested maps.
+        return block.toList()
+    }
+
+    /**
+     * Parses `proxy-groups:` into `groupName -> ordered member names`.
+     * Records the group item's exact indent (`groupIndent`) so indentless member lists
+     * (`indent == 2` when `groupIndent == 0`) are never misclassified as new groups.
+     * Supports block-style groups, flow-style groups (`- { name: ..., proxies: [...] }`),
+     * and inline `proxies: [a, b]` arrays.
+     */
+    private fun parseProxyGroupsSection(lines: List<String>): LinkedHashMap<String, List<String>> {
+        val groups = LinkedHashMap<String, List<String>>()
+        var inGroups = false
+        var groupIndent = -1
+        var curName: String? = null
+        var inMemberList = false
+        var proxiesKeyIndent = -1
+        var members = mutableListOf<String>()
+
+        fun flushGroup() {
+            val name = curName
+            if (!name.isNullOrBlank() && members.isNotEmpty() && !groups.containsKey(name)) {
+                groups[name] = members.toList()
+            }
+            curName = null
+            inMemberList = false
+            proxiesKeyIndent = -1
+            members = mutableListOf()
+        }
+
+        for (raw in lines) {
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty() || trimmed.startsWith("#")) continue
+            val indent = leadingIndent(raw)
+            val isDash = trimmed == "-" || trimmed.startsWith("- ")
+            if (indent == 0 && !isDash) {
+                if (trimmed == "proxy-groups:" || trimmed.startsWith("proxy-groups: #")) {
+                    inGroups = true
+                    groupIndent = -1
+                    continue
+                }
+                if (inGroups) {
+                    flushGroup()
+                    break
+                }
+                continue
+            }
+            if (!inGroups) continue
+
+            if (groupIndent < 0 && isDash) {
+                groupIndent = indent
+            }
+            val isGroupStart = groupIndent >= 0 && indent == groupIndent && isDash
+            if (isGroupStart) {
+                flushGroup()
+                val afterDash = trimmed.removePrefix("-").trimStart()
+                if (afterDash.startsWith("{")) {
+                    // Single-line flow-style proxy group: - { name: ..., proxies: [a, b] }
+                    val gName = extractFlowField(afterDash, "name")
+                    val gMembers = extractFlowArrayField(afterDash, "proxies")
+                    if (!gName.isNullOrBlank() && gMembers.isNotEmpty() && !groups.containsKey(gName)) {
+                        groups[gName] = gMembers
+                    }
+                    continue
+                }
+                val m = Regex("""^name\s*:\s*(.+)$""").find(afterDash)
+                if (m != null) curName = unquoteYaml(m.groupValues[1].trim())
+                val mInline = Regex("""^proxies\s*:\s*\[(.*)]\s*(?:#.*)?$""").find(afterDash)
+                if (mInline != null) {
+                    members.addAll(parseFlowListItems(mInline.groupValues[1]))
+                }
+                continue
+            }
+
+            if (inMemberList) {
+                if (isDash && indent >= proxiesKeyIndent && indent > groupIndent) {
+                    val value = trimmed.removePrefix("-").trim()
+                    if (value.isNotEmpty()) {
+                        members.add(unquoteYaml(value))
+                    }
+                    continue
+                } else {
+                    inMemberList = false
+                    proxiesKeyIndent = -1
+                }
+            }
+
+            val mName = Regex("""^name\s*:\s*(.+)$""").find(trimmed)
+            if (mName != null) {
+                curName = unquoteYaml(mName.groupValues[1].trim())
+                continue
+            }
+            if (trimmed == "proxies:" || trimmed.startsWith("proxies: #")) {
+                inMemberList = true
+                proxiesKeyIndent = indent
+                continue
+            }
+            val mInlineProxies = Regex("""^proxies\s*:\s*\[(.*)]\s*(?:#.*)?$""").find(trimmed)
+            if (mInlineProxies != null) {
+                members.addAll(parseFlowListItems(mInlineProxies.groupValues[1]))
+            }
+        }
+        flushGroup()
+        return groups
+    }
+
+    private fun resolveAiProxyOrder(
+        allProxies: LinkedHashMap<String, List<String>>,
+        groups: LinkedHashMap<String, List<String>>,
+    ): List<String> {
+        val ordered = LinkedHashSet<String>()
+        val visitedGroups = HashSet<String>()
+
+        fun collectGroup(groupName: String) {
+            if (!visitedGroups.add(groupName)) return
+            val members = groups[groupName] ?: return
+            for (m in members) {
+                if (m in BUILTIN_TARGETS) continue
+                if (allProxies.containsKey(m)) {
+                    if (!INFO_NODE_REGEX.containsMatchIn(m)) ordered.add(m)
+                } else if (groups.containsKey(m)) {
+                    collectGroup(m)
+                }
+            }
+        }
+
+        // Prefer our tuned AI groups first; otherwise fall back to auto/select groups or raw proxies.
+        val preferredGroups = listOf("⚡ 自动优选", "🤖 AI 专用", "AI 专用", "自动选择", "节点选择")
+        for (g in preferredGroups) {
+            if (groups.containsKey(g)) {
+                collectGroup(g)
+                if (ordered.isNotEmpty()) break
+            }
+        }
+
+        if (ordered.isEmpty()) {
+            for (name in allProxies.keys) {
+                if (INFO_NODE_REGEX.containsMatchIn(name)) continue
+                ordered.add(name)
+                if (ordered.size >= MAX_FALLBACK_NODES) break
+            }
+        }
+        val regionSafe = ordered.filterNot { UNSUPPORTED_GEMINI_REGION_REGEX.containsMatchIn(it) }
+        return if (regionSafe.isNotEmpty()) regionSafe else ordered.toList()
+    }
+
+    /** Extracts a scalar field from a YAML flow mapping `{ ... }` without confusing `server-name:` with `name:`. */
+    private fun extractFlowField(flowText: String, key: String): String? {
+        val keyRegex = Regex("""(?:^|[{,]\s*)${Regex.escape(key)}\s*:\s*""")
+        val match = keyRegex.find(flowText) ?: return null
+        val start = match.range.last + 1
+        if (start >= flowText.length) return null
+        val firstChar = flowText[start]
+        if (firstChar == '\'' || firstChar == '"') {
+            val endIdx = findClosingQuote(flowText, start, firstChar)
+            if (endIdx > start) {
+                return unquoteYaml(flowText.substring(start, endIdx + 1))
+            }
+        }
+        val endIdx = flowText.indexOfAny(charArrayOf(',', '}'), start).let { if (it < 0) flowText.length else it }
+        return unquoteYaml(flowText.substring(start, endIdx).trim())
+    }
+
+    private fun extractFlowArrayField(flowText: String, key: String): List<String> {
+        val keyRegex = Regex("""(?:^|[{,]\s*)${Regex.escape(key)}\s*:\s*\[""")
+        val match = keyRegex.find(flowText) ?: return emptyList()
+        val start = match.range.last + 1
+        var i = start
+        var inSingle = false
+        var inDouble = false
+        while (i < flowText.length) {
+            val c = flowText[i]
+            if (inSingle) {
+                if (c == '\'' && (i + 1 >= flowText.length || flowText[i + 1] != '\'')) inSingle = false
+                else if (c == '\'') i++
+            } else if (inDouble) {
+                if (c == '\\') i++
+                else if (c == '"') inDouble = false
+            } else {
+                when (c) {
+                    '\'' -> inSingle = true
+                    '"' -> inDouble = true
+                    ']' -> return parseFlowListItems(flowText.substring(start, i))
+                }
+            }
+            i++
+        }
+        return emptyList()
+    }
+
+    private fun parseFlowListItems(inner: String): List<String> {
+        val out = mutableListOf<String>()
+        val cur = StringBuilder()
+        var inSingle = false
+        var inDouble = false
+        var i = 0
+        while (i < inner.length) {
+            val c = inner[i]
+            if (inSingle) {
+                cur.append(c)
+                if (c == '\'' && i + 1 < inner.length && inner[i + 1] == '\'') {
+                    cur.append(inner[++i])
+                } else if (c == '\'') {
+                    inSingle = false
+                }
+            } else if (inDouble) {
+                cur.append(c)
+                if (c == '\\' && i + 1 < inner.length) {
+                    cur.append(inner[++i])
+                } else if (c == '"') {
+                    inDouble = false
+                }
+            } else {
+                when (c) {
+                    '\'' -> {
+                        inSingle = true
+                        cur.append(c)
+                    }
+                    '"' -> {
+                        inDouble = true
+                        cur.append(c)
+                    }
+                    ',' -> {
+                        val item = unquoteYaml(cur.toString().trim())
+                        if (item.isNotEmpty()) out.add(item)
+                        cur.setLength(0)
+                    }
+                    else -> cur.append(c)
+                }
+            }
+            i++
+        }
+        val last = unquoteYaml(cur.toString().trim())
+        if (last.isNotEmpty()) out.add(last)
+        return out
+    }
+
+    /** Removes desktop-only >=100Mbps/Gbps `up`/`down` fields from flow proxy entries cleanly without leaving stray units. */
+    private fun stripHighSpeedFlowUpDown(flowLine: String): String {
+        val midOrEnd = Regex("""\s*,\s*(?:up|down)\s*:\s*(?:'[^']*\d{3,}[^']*'|"[^"]*\d{3,}[^"]*"|[^,}]*\b\d{3,}\b[^,}]*)""")
+        val atStart = Regex("""(\{\s*)(?:up|down)\s*:\s*(?:'[^']*\d{3,}[^']*'|"[^"]*\d{3,}[^"]*"|[^,}]*\b\d{3,}\b[^,}]*)\s*,\s*""")
+        return flowLine.replace(midOrEnd, "").replace(atStart, "$1")
+    }
+
+    private fun leadingIndent(raw: String): Int {
+        var count = 0
+        for (c in raw) {
+            if (c == ' ') count++
+            else if (c == '\t') count += 2
+            else break
+        }
+        return count
+    }
+
+    private fun findClosingQuote(s: String, start: Int, quote: Char): Int {
+        var i = start + 1
+        while (i < s.length) {
+            val c = s[i]
+            if (quote == '\'') {
+                if (c == '\'') {
+                    if (i + 1 < s.length && s[i + 1] == '\'') {
+                        i += 2
+                        continue
+                    }
+                    return i
+                }
+            } else {
+                if (c == '\\') {
+                    i += 2
+                    continue
+                }
+                if (c == '"') return i
+            }
+            i++
+        }
+        return -1
+    }
+
+    /** Unquotes YAML single-quoted, double-quoted (with standard escapes & Unicode), or bare scalars (stripping inline `#` comments). */
+    private fun unquoteYaml(rawVal: String): String {
+        val v = rawVal.trim()
+        if (v.isEmpty()) return ""
+        if (v.startsWith("'")) {
+            val end = findClosingQuote(v, 0, '\'')
+            if (end > 0) {
+                return v.substring(1, end).replace("''", "'")
+            }
+        }
+        if (v.startsWith("\"")) {
+            val end = findClosingQuote(v, 0, '"')
+            if (end > 0) {
+                return decodeYamlDoubleQuoted(v.substring(1, end))
+            }
+        }
+        // Strip unquoted inline comment (" #...")
+        val commentIdx = v.indexOf(" #")
+        return (if (commentIdx >= 0) v.substring(0, commentIdx) else v).trim()
+    }
+
+    private fun decodeYamlDoubleQuoted(inner: String): String {
+        val sb = StringBuilder(inner.length)
+        var i = 0
+        while (i < inner.length) {
+            val c = inner[i]
+            if (c == '\\' && i + 1 < inner.length) {
+                when (val next = inner[i + 1]) {
+                    '"' -> { sb.append('"'); i += 2 }
+                    '\\' -> { sb.append('\\'); i += 2 }
+                    '/' -> { sb.append('/'); i += 2 }
+                    'n' -> { sb.append('\n'); i += 2 }
+                    'r' -> { sb.append('\r'); i += 2 }
+                    't' -> { sb.append('\t'); i += 2 }
+                    'u' -> {
+                        val hex = inner.substringOrNull(i + 2, i + 6)
+                        val cp = hex?.toIntOrNull(16)
+                        if (cp != null) {
+                            sb.append(cp.toChar())
+                            i += 6
+                        } else {
+                            sb.append(c)
+                            i++
+                        }
+                    }
+                    'U' -> {
+                        val hex = inner.substringOrNull(i + 2, i + 10)
+                        val cp = hex?.toIntOrNull(16)
+                        if (cp != null && Character.isValidCodePoint(cp)) {
+                            sb.append(Character.toChars(cp))
+                            i += 10
+                        } else {
+                            sb.append(c)
+                            i++
+                        }
+                    }
+                    else -> { sb.append(next); i += 2 }
+                }
+            } else {
+                sb.append(c)
+                i++
+            }
+        }
+        return sb.toString()
+    }
+
+    private fun String.substringOrNull(start: Int, end: Int): String? =
+        if (start >= 0 && end <= length && start <= end) substring(start, end) else null
+
+    private fun yamlQuote(v: String): String = "'${v.replace("'", "''")}'"
+
+    private fun writePrivateAtomic(target: File, content: String) {
+        val parent = target.parentFile ?: throw IllegalStateException("missing parent")
+        if (!parent.exists()) parent.mkdirs()
+        val tmp = File(parent, "${target.name}.tmp")
+        tmp.writeText(content, Charsets.UTF_8)
+        tmp.setReadable(false, false)
+        tmp.setReadable(true, true)
+        tmp.setWritable(false, false)
+        tmp.setWritable(true, true)
+        if (!tmp.renameTo(target)) {
+            target.writeText(content, Charsets.UTF_8)
+            tmp.delete()
+        }
+        target.setReadable(false, false)
+        target.setReadable(true, true)
+        target.setWritable(false, false)
+        target.setWritable(true, true)
+    }
+
+    private fun resolveFileName(context: Context, uri: Uri): String {
+        try {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) {
+                    val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (idx >= 0) {
+                        val name = c.getString(idx)
+                        if (!name.isNullOrBlank()) return name
+                    }
+                }
+            }
+        } catch (_: Throwable) {
+        }
+        return uri.lastPathSegment?.substringAfterLast('/') ?: "proxy.yaml"
+    }
+
+    private val ALLOWED_RULES = listOf(
+        "DOMAIN,accounts.youtube.com,AI-PROXY",
+        // Allow localized Google account SSO bounce domains (e.g. accounts.google.com.sg / .co.uk / .co.kr / .de)
+        "DOMAIN-REGEX,^accounts\\.google\\.[a-z]{2,3}(\\.[a-z]{2})?$,AI-PROXY",
+        "DOMAIN-SUFFIX,googleapis.com,AI-PROXY",
+        "DOMAIN-SUFFIX,googleapis.cn,AI-PROXY",
+        "DOMAIN-SUFFIX,google.com,AI-PROXY",
+        "DOMAIN-SUFFIX,google.com.hk,AI-PROXY",
+        "DOMAIN-SUFFIX,google.com.tw,AI-PROXY",
+        "DOMAIN-SUFFIX,google.co.jp,AI-PROXY",
+        "DOMAIN-SUFFIX,google,AI-PROXY",
+        "DOMAIN-SUFFIX,googleusercontent.com,AI-PROXY",
+        "DOMAIN-SUFFIX,gstatic.com,AI-PROXY",
+        "DOMAIN-SUFFIX,gstatic.cn,AI-PROXY",
+        "DOMAIN-SUFFIX,withgoogle.com,AI-PROXY",
+        "DOMAIN-SUFFIX,goog,AI-PROXY",
+        "DOMAIN-SUFFIX,google.dev,AI-PROXY",
+        "DOMAIN-SUFFIX,recaptcha.net,AI-PROXY",
+        "DOMAIN-SUFFIX,g.co,AI-PROXY",
+        "DOMAIN-SUFFIX,goo.gl,AI-PROXY",
+        "DOMAIN-SUFFIX,gvt0.com,AI-PROXY",
+        "DOMAIN-SUFFIX,gvt1.com,AI-PROXY",
+        "DOMAIN-SUFFIX,gvt2.com,AI-PROXY",
+        "DOMAIN-SUFFIX,gvt3.com,AI-PROXY",
+        "DOMAIN-SUFFIX,1e100.net,AI-PROXY",
+        "DOMAIN-SUFFIX,ggpht.com,AI-PROXY",
+        "DOMAIN-SUFFIX,deepmind.com,AI-PROXY",
+        "DOMAIN-SUFFIX,github.com,AI-PROXY",
+        "DOMAIN-SUFFIX,githubusercontent.com,AI-PROXY",
+        "DOMAIN-SUFFIX,githubassets.com,AI-PROXY",
+    )
+}

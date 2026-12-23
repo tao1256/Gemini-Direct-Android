@@ -1,0 +1,120 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Gemini</string>
+    <string name="settings_title">Gemini 设置</string>
+    <!-- Label of the text-selection and share-menu entries (ShareRelayActivity filters) -->
+    <string name="ask_webmini">问 Gemini</string>
+    <string name="send_to_gemini">发给 Gemini</string>
+
+    <!-- Digital assistant -->
+    <string name="assistant_section">数字助手</string>
+    <string name="assistant_title">数字助手</string>
+    <string name="assistant_summary">通过助手手势或按钮打开 Gemini</string>
+    <string name="assistant_button">设为默认助手</string>
+    <string name="assistant_settings_unavailable">当前设备不支持助手设置</string>
+
+    <!-- WebView Manager -->
+    <string name="webview_manager">WebView 管理器</string>
+    <string name="webview_manager_summary">选择本应用使用的 WebView 实现</string>
+    <string name="webview_empty">未找到受支持的 WebView 实现，请在“下载”标签页中安装一个。</string>
+    <string name="unsupported_message">当前 WebView 实现不受支持，请选择或安装其他实现。</string>
+    <string name="learn_more">了解更多</string>
+    <string name="refresh">刷新</string>
+    <string name="download">下载</string>
+    <string name="unsupported">不支持</string>
+    <string name="webview_optimize_title">优化 WebView 性能</string>
+    <string name="webview_optimize_summary">在所选的 WebView 上强制启用 ignore-gpu-blocklist 与 WebViewSurfaceControl</string>
+
+    <!-- Loading screen progress bar (Settings → Interface) -->
+    <string name="loading_progress_title">显示页面加载进度</string>
+    <string name="loading_progress_summary">页面加载时在加载屏幕顶部显示 Material 进度条</string>
+    <string name="webview_restart_required">需要重启才能应用新的 WebView</string>
+    <string name="webview_pick_another">选择其他 WebView 实现以解决崩溃问题</string>
+
+    <!-- WebView info dialog -->
+    <string name="webview_info_title">为什么要更换 WebView？</string>
+    <string name="webview_info_body">更换 WebView 实现可以修复部分功能异常（例如复制按钮和麦克风访问），并大幅提升应用的整体性能。\n\n华为设备强烈推荐使用 Thorium WebView。</string>
+    <string name="understood">知道了</string>
+
+    <!-- First-launch welcome dialog -->
+    <string name="welcome_title">欢迎使用 Gemini</string>
+    <string name="welcome_body">本应用有一个隐藏的设置入口，你可以在其中切换到更快的 WebView（推荐 Thorium）并优化性能。\n\n随时可从安卓系统的「应用信息」界面进入：点击「Gemini」旁边的齿轮图标。\n\n提示：若要将图片下载或分享为文件，请长按图片并选择「下载/分享图片」。</string>
+
+    <!-- Image actions bottom sheet -->
+    <string name="image_actions_title">图片</string>
+    <string name="action_share_image">分享图片</string>
+    <string name="action_download_image">下载图片</string>
+
+    <!-- Update checker -->
+    <string name="check_for_updates">检查更新</string>
+    <string name="check_for_updates_summary">在 GitHub 上检查是否有新版本</string>
+    <string name="update_checking">正在检查更新…</string>
+    <string name="update_up_to_date">已是最新版本</string>
+    <string name="update_available">有可用更新：v%1$s</string>
+
+    <!-- Page zoom, reload, back-exit guard and shortcut labels -->
+    <string name="ios_ambient_title">iOS 氛围动效与毛玻璃</string>
+    <string name="ios_ambient_summary">首页流动极光、聚焦光晕与毛玻璃输入栏（深浅色均支持，静置自动休眠省电）</string>
+    <string name="power_saver_title">省电模式</string>
+    <string name="power_saver_summary">关闭极光动画与实时毛玻璃模糊、缩短后台休眠延迟（跟随系统省电自动开启）</string>
+    <string name="mcp_chip_title">一键挂载「@我的电脑」胶囊</string>
+    <string name="mcp_chip_summary">紧贴输入框左上缘显示极简胶囊，点击后一键挂载官方 @我的电脑 工具标签</string>
+    <string name="bg_notify_title">后台完成与授权提醒</string>
+    <string name="bg_notify_summary">切后台 30 秒内若回复完成或弹出工具授权，发纯本地通知提醒（锁屏隐藏正文）</string>
+    <string name="quick_bar_setting_title">通知栏快捷提问横幅</string>
+    <string name="quick_bar_setting_summary">下拉通知栏常驻静音横幅，支持在通知栏内直接打字提问或挂电脑提问（锁屏隐藏、零后台耗电）</string>
+    <string name="auto_clash_title">自动联动 Clash Meta</string>
+    <string name="auto_clash_summary">打开 Gemini 且未开 VPN 时自动静默开启代理；连按两次返回退出时自动关闭（不误关手动开启的代理）</string>
+    <string name="quick_bar_channel_name">通知栏快捷提问横幅</string>
+    <string name="quick_bar_channel_desc">常驻在通知栏的静音快捷入口，支持直接输入提问</string>
+    <string name="quick_bar_title">Gemini · 快捷提问</string>
+    <string name="quick_bar_body">点下方直接在通知栏输入，或点此开启新对话</string>
+    <string name="quick_bar_action_ask">直接提问</string>
+    <string name="quick_bar_action_mcp">挂电脑问</string>
+    <string name="quick_bar_pill_placeholder">问问 Gemini…</string>
+    <string name="quick_bar_input_hint">输入你想问 Gemini 的内容…</string>
+    <string name="quick_bar_mcp_input_hint">将自动挂载 @我的电脑，输入问题…</string>
+    <string name="widget_quick_ask_label">Gemini 快捷提问栏</string>
+    <string name="widget_quick_ask_desc">一键浮层提问、上传附件、语音输入或挂载 @我的电脑</string>
+    <string name="widget_action_attach">上传附件</string>
+    <string name="widget_action_voice">语音提问</string>
+    <string name="qs_tile_ask_gemini">问 Gemini</string>
+    <string name="notif_channel_name">回复与工具授权提醒</string>
+    <string name="notif_channel_desc">在后台等待 Gemini 回复或工具权限确认时发出的本地提醒</string>
+    <string name="notif_done_title">Gemini 已完成回复</string>
+    <string name="notif_done_body">点击返回当前对话查看结果</string>
+    <string name="notif_mcp_title">Gemini 等待你的工具授权</string>
+    <string name="notif_mcp_body">本地工具需要你手动确认允许或拒绝</string>
+    <string name="notif_lockscreen_private">有一条新的对话状态更新</string>
+    <string name="page_zoom_title">页面缩放</string>
+    <string name="page_zoom_summary">调整网页整体字号与显示密度（适配不同屏幕）</string>
+    <string name="page_zoom_reset">恢复默认</string>
+    <string name="reload_page_title">重新加载当前页面</string>
+    <string name="reload_page_summary">切换代理节点或页面异常时刷新当前会话</string>
+    <string name="reload_page_button">立即刷新</string>
+    <string name="press_back_again_to_exit">再按一次退出 Gemini</string>
+    <string name="shortcut_new_chat">发起新对话</string>
+    <string name="shortcut_settings">Gemini 设置</string>
+    <string name="mic_permission_denied">请在系统设置中授予麦克风权限以使用语音输入</string>
+    <string name="download_saved">已保存到下载目录：%1$s</string>
+
+    <!-- Settings screen static labels -->
+    <string name="settings_header">设置</string>
+    <string name="settings_signin_title">Google 登录</string>
+    <string name="settings_signin_body">如果 Google 首次登录失败，请在完整 Gmail 地址（example@gmail.com）和仅用户名（example）之间多切换几次。Google 会检查该地址是否为真实 Gmail 账号，通常尝试几次后即可通过。</string>
+    <string name="settings_section_interface">界面</string>
+    <string name="settings_section_updates">更新</string>
+    <string name="settings_section_about">关于</string>
+    <string name="settings_version">版本</string>
+    <string name="settings_package">包名</string>
+    <string name="settings_apply_restart">应用并重启</string>
+    <string name="settings_info_desc">信息</string>
+    <string name="clash_bg_stop_perm_grant">开启「多任务划掉自动关 Clash」权限</string>
+    <string name="clash_bg_stop_perm_granted">✓ 已开启：多任务划掉自动关 Clash</string>
+    <string name="embedded_proxy_title">内置专属代理核心（免 Clash）</string>
+    <string name="embedded_proxy_summary">不占系统 VPN、仅代理 Gemini、~80ms 启动、划掉即零耗电</string>
+    <string name="embedded_proxy_import">导入 Clash 配置（YAML）</string>
+    <string name="embedded_proxy_clear">清除</string>
+    <string name="smart_image_compress_title">智能压缩大图加速上传</string>
+    <string name="smart_image_compress_summary">仅优化 >450KB 照片/长图（最高 2560px · 88% 高清画质，文字锐利不糊，文档视频原样发送）；关闭可传无损原图</string>
+</resources>

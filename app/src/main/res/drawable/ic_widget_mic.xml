@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="20dp"
+    android:height="20dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Minimal microphone icon for Gemini voice input -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M12,2 A3,3 0 0,1 15,5 L15,11 A3,3 0 0,1 9,11 L9,5 A3,3 0 0,1 12,2 Z"
+        android:strokeColor="@color/quick_bar_icon_tint"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="1.9" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M19,10 L19,11 A7,7 0 0,1 5,11 L5,10 M12,18 L12,22 M8,22 L16,22"
+        android:strokeColor="@color/quick_bar_icon_tint"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="1.9" />
+</vector>

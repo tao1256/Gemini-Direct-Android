@@ -1,0 +1,10 @@
+Webmini 2.0: rebuilt on the WebGPT 6.30 base, 100% Kotlin
+
+- Download PDF works (Save as PDF)
+- Set Webmini as your digital assistant
+- More reliable Google sign-in; CAPTCHA works in the app
+- Shared files fixed: tap + then Files
+- New optional loading progress bar
+- UI polish
+- Security: fewer permissions, no backups, gated bridge
+- No random relaunches; links outside Gemini open in your browser

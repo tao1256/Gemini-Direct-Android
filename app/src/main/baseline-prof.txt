@@ -1,0 +1,54 @@
+# ART Baseline Profile for Gemini Standalone (com.tao.gemini)
+# Compiled into assets/dexopt/baseline.prof by AGP so Android ProfileInstaller
+# AOT-compiles all hot startup, WebView, Clash bridge, and Widget classes on install
+# (zero cold-start JIT CPU spikes -> faster launch + lower battery draw).
+Landroidx/core/splashscreen/SplashScreen;
+Landroidx/webkit/WebViewCompat;
+Landroidx/webkit/WebSettingsCompat;
+Landroidx/webkit/WebViewFeature;
+Lcom/webmini/app/App;
+Lcom/webmini/app/AppPrefsKt;
+Lcom/webmini/app/MainActivity;
+Lcom/webmini/app/LoadingScreen;
+Lcom/webmini/app/AntigravitySplashView;
+Lcom/webmini/app/ClashAutoBridge;
+Lcom/webmini/app/ClashTaskGuardService;
+Lcom/webmini/app/EmbeddedProxyConfig;
+Lcom/webmini/app/EmbeddedProxyManager;
+Lcom/webmini/app/WebClients;
+Lcom/webmini/app/WebAppBridge;
+Lcom/webmini/app/PageScripts;
+Lcom/webmini/app/SiteConfig;
+Lcom/webmini/app/SiteConfigKt;
+Lcom/webmini/app/NavigationPolicy;
+Lcom/webmini/app/BrowserKt;
+Lcom/webmini/app/ShareHandler;
+Lcom/webmini/app/Downloads;
+Lcom/webmini/app/FileChooser;
+Lcom/webmini/app/LocalNotifier;
+Lcom/webmini/app/GeminiWidgetProvider;
+Lcom/webmini/app/QuickAskOverlayActivity;
+Lcom/webmini/app/ResumeSnapshot;
+Lcom/webmini/app/webview/WebViewUtil;
+Lcom/webmini/app/webview/Hooker;
+Lcom/webmini/app/webview/CrashTracker;
+Lcom/webmini/app/webview/DeveloperModeContentProvider;
+HSPLcom/webmini/app/App;->onCreate()V
+HSPLcom/webmini/app/MainActivity;->onCreate(Landroid/os/Bundle;)V
+HSPLcom/webmini/app/MainActivity;->onStart()V
+HSPLcom/webmini/app/MainActivity;->onResume()V
+HSPLcom/webmini/app/MainActivity;->onStop()V
+HSPLcom/webmini/app/MainActivity;->setupMainWebView()V
+HSPLcom/webmini/app/MainActivity;->configureWebView(Landroid/webkit/WebSettings;)V
+HSPLcom/webmini/app/MainActivity;->dispatchPendingQuickAsk()V
+HSPLcom/webmini/app/ClashAutoBridge;->maybeStartOnForeground(Landroid/app/Activity;)Z
+HSPLcom/webmini/app/ClashAutoBridge;->isVpnActive(Landroid/content/Context;)Z
+HSPLcom/webmini/app/LoadingScreen;->startLogoAnimation()V
+HSPLcom/webmini/app/LoadingScreen;->hideNow()V
+HSPLcom/webmini/app/LoadingScreen;->onDomReady()V
+HSPLcom/webmini/app/AntigravitySplashView;->onDraw(Landroid/graphics/Canvas;)V
+HSPLcom/webmini/app/PageScripts;->installAtDocumentStart(Landroid/webkit/WebView;Z)V
+HSPLcom/webmini/app/WebAppBridge;->pageReady()V
+HSPLcom/webmini/app/WebAppBridge;->onPageTheme(Z)V
+HSPLcom/webmini/app/QuickAskOverlayActivity;->onCreate(Landroid/os/Bundle;)V
+HSPLcom/webmini/app/QuickAskOverlayActivity;->submitToGemini()V

@@ -1,0 +1,1490 @@
+package com.webmini.app
+
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ObjectAnimator
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.content.BroadcastReceiver
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.ComponentCallbacks2
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.res.Configuration
+import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.PowerManager
+import android.os.SystemClock
+import android.util.Log
+import android.view.View
+import android.view.ViewGroup
+import android.view.WindowInsetsController
+import android.view.inputmethod.InputMethodManager
+import android.webkit.CookieManager
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.widget.Toast
+import androidx.core.app.RemoteInput
+import androidx.core.content.ContextCompat
+import org.json.JSONObject
+import androidx.core.splashscreen.SplashScreen
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.core.splashscreen.SplashScreenViewProvider
+import androidx.core.view.WindowCompat
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
+import com.webmini.app.webview.CrashTracker
+import com.webmini.app.webview.WebViewManagerDialog
+import com.webmini.app.webview.WebViewUtil
+import com.webmini.app.webview.WelcomeDialog
+import org.json.JSONTokener
+import java.lang.ref.WeakReference
+import java.util.Locale
+
+class MainActivity : Activity() {
+
+    internal lateinit var webView: WebView
+        private set
+
+    /** Null until onCreate has built the UI (the activity can receive intents before that). */
+    internal val webViewOrNull: WebView?
+        get() = if (::webView.isInitialized) webView else null
+
+    internal lateinit var rootLayout: ViewGroup
+        private set
+
+    internal lateinit var loadingScreen: LoadingScreen
+        private set
+
+    /** Masks the black flash when the GPU surface is recreated on resume. Null if it could not be attached. */
+    internal var resumeSnapshot: ResumeSnapshot? = null
+        private set
+
+    /**
+     * True once the initial page load has completed and the loading overlay has
+     * started fading out. After that, SPA navigations (which still fire
+     * onPageStarted/onPageFinished) must NOT show
+     * the loading overlay again.
+     */
+    internal var initialLoadComplete = false
+
+    /** Tracks whether the main frame is currently on an allowed host (updated by WebClients on UI thread). */
+    @Volatile
+    internal var isMainFrameAllowed = true
+
+    /** Timestamp (elapsedRealtime) of the first back press that armed the exit confirmation. */
+    private var lastBackPressTime = 0L
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    internal var isForeground = false
+        private set
+    private var isWebViewPaused = false
+    private var timersPaused = false
+    private var powerReceiverRegistered = false
+    private var lastPersistedDark: Boolean? = null
+    private var lastAppliedBarDark: Boolean? = null
+    private var lastSyncedAmbient: Boolean? = null
+    private var lastSyncedSaver: Boolean? = null
+    private var lastSyncedActive: Boolean? = null
+    private var lastSyncedMcpChip: Boolean? = null
+    private var pendingQuickAskText: String? = null
+    private var pendingQuickAskMountMcp = false
+    private var pendingQuickAskAutoFocus = false
+    private var pendingQuickAskAutoSend = false
+    private var pendingQuickAskAction: String? = null
+    private var pendingQuickAskAttachReady = false
+    private var pendingQuickAskAttachLoading = false
+    private var pendingAutoClashUrl: String? = null
+    private var postClashPollToken = 0
+    private var vpnWaitCallback: ConnectivityManager.NetworkCallback? = null
+    internal var autoClashSilentRetried = false
+    private var clashAutoStartGraceUntilMs = 0L
+    private var lastPauseCookieFlushMs = 0L
+
+    internal fun isWaitingForAutoClash(): Boolean =
+        pendingAutoClashUrl != null || SystemClock.elapsedRealtime() < clashAutoStartGraceUntilMs
+
+    internal fun isPendingAutoClashNav(): Boolean = pendingAutoClashUrl != null
+
+    private val pauseFallbackRunnable = Runnable {
+        finalizeBackgroundPause()
+    }
+
+    private val pauseTimersRunnable = Runnable {
+        if (!isForeground && !isDestroyed) {
+            try {
+                webViewOrNull?.pauseTimers()
+                timersPaused = true
+            } catch (t: Throwable) {
+                Log.w(TAG, "pauseTimers failed", t)
+            }
+        }
+    }
+
+    private val powerSaveReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (isFinishing || isDestroyed) return
+            webViewOrNull?.let { syncRuntimeStateToWebView(it) }
+        }
+    }
+
+    internal val share = ShareHandler(this)
+
+    /** Popup windows (sign-in chain, share menus, external links). */
+    internal val popups = PopupManager(this)
+
+    /** File picker, camera capture and the permission prompts that go with them. */
+    internal val fileChooser = FileChooser(this)
+
+    /** Camera and microphone requests from the site. */
+    internal val webPermissions = WebPermissions(this)
+
+    // These keep state across a renderer crash, so they are created once and
+    // re-attached to the replacement WebView.
+    internal val webClients = WebClients(this)
+    internal val downloads = Downloads(this)
+    internal val pagePrint = PagePrint(this)
+    private val imageActions = ImageActions(this)
+
+    @SuppressLint("SetJavaScriptEnabled")
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        installSplash()
+        if (isFinishing) return
+        if (relayForeignTaskShare()) return
+        if (!passesWebViewPreLaunchChecks()) return
+
+        // Start proxy core BEFORE inflating WebView so proxy startup runs in parallel with ~350ms Chromium init!
+        // Embedded core (~80ms, zero VPN) takes precedence when configured; otherwise fall back to external Clash Meta.
+        val useEmbeddedEarly = EmbeddedProxyManager.shouldUseEmbedded(this)
+        val clashBootedEarly = if (useEmbeddedEarly) {
+            EmbeddedProxyManager.ensureStarted(applicationContext, applyToWebView = false)
+            false
+        } else {
+            ClashAutoBridge.maybeStartOnForeground(this)
+        }
+
+        setContentView(R.layout.activity_main)
+
+        activeInstance = WeakReference(this)
+        pageDark = getLastPageIsDark()
+        lastPersistedDark = pageDark
+        registerPowerSaveReceiver()
+
+        webView = findViewById(R.id.activity_main_webview)
+        rootLayout = webView.parent as ViewGroup
+        loadingScreen = LoadingScreen(this)
+        // Bar visibility follows the Settings toggle; re-synced whenever the loading screen appears.
+        loadingScreen.syncProgressBar()
+
+        // Pin window and root backgrounds to the colors the page uses. Without
+        // this, the one-frame GPU-surface gap on resume shows the theme's pure
+        // black colorBackground through the transparent root: the "black flash".
+        // The snapshot overlay is a stronger mask but races PixelCopy's async callback.
+        applyBackgroundColors()
+        applySystemBarColors()
+
+        logDisplayModes()
+        resumeSnapshot = ResumeSnapshot.attachTo(this)
+
+        loadingScreen.updateLogoForTheme()
+        loadingScreen.startLogoAnimation()
+
+        // Also called again if the renderer ever dies (see recreateMainWebView).
+        setupMainWebView()
+
+        CacheCleaner.sweep(this)
+        WelcomeDialog.showIfNeeded(this)
+
+        // Launcher shortcut "发起新对话", notification Quick-Ask banner, or recent-chat shortcut.
+        val quickAskLaunch = consumeQuickAskIntent(intent)
+        val newChatShortcut = !quickAskLaunch && consumeNewChatAction(intent)
+        val openChatUrl = if (quickAskLaunch || newChatShortcut) null else consumeOpenChatUrl(intent)
+        val deferForAutoClash = !useEmbeddedEarly && (clashBootedEarly || ClashAutoBridge.willAutoStart(this))
+        val restoredUrl = if (quickAskLaunch || newChatShortcut || openChatUrl != null) {
+            null
+        } else if (savedInstanceState != null) {
+            restoreWebViewHistoryUrl(savedInstanceState)
+        } else {
+            null
+        }
+        val restored = restoredUrl != null
+        val initialTargetUrl = when {
+            quickAskLaunch || newChatShortcut -> SiteConfig.HOME_URL
+            openChatUrl != null -> openChatUrl
+            restoredUrl != null -> restoredUrl
+            else -> SiteConfig.HOME_URL
+        }
+        if (useEmbeddedEarly) {
+            // Core was launched before setContentView (~80ms); apply ProxyController and navigate immediately.
+            ensureProxyReadyThen(
+                fallbackUrlForAutoClash = initialTargetUrl,
+                onReady = { webView.loadSiteUrl(initialTargetUrl) },
+            )
+        } else if (deferForAutoClash) {
+            // Keep the aurora splash up and defer the first navigation until Clash tun0 + DNS
+            // finishes warming up, preventing Chromium's pre-VPN error page from flashing or
+            // consuming pending Quick-Ask payloads.
+            pendingAutoClashUrl = initialTargetUrl
+            autoClashSilentRetried = false
+            clashAutoStartGraceUntilMs = SystemClock.elapsedRealtime() + 8_500L
+        } else {
+            EmbeddedProxyManager.clearWebViewProxy {
+                if (!isFinishing && !isDestroyed) webView.loadSiteUrl(initialTargetUrl)
+            }
+        }
+        if (!quickAskLaunch && !newChatShortcut && openChatUrl == null && !restored) {
+            share.handleShareIntent(intent)
+        }
+    }
+
+    /**
+     * Android 12+ shows a system splash screen. Its exit is a 300 ms crossfade
+     * into the loading screen, which is painted in the same background color, so
+     * the only visible change is the logo fading in. Without a listener some OEMs
+     * play their own exit animation (an icon that zooms to fill the screen).
+     * Below Android 12 only the theme swap from Theme.AppSplash to AppTheme applies.
+     */
+    private fun installSplash() {
+        val splash = installSplashScreen()
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+        splash.setOnExitAnimationListener(object : SplashScreen.OnExitAnimationListener {
+            override fun onSplashScreenExit(splashScreenViewProvider: SplashScreenViewProvider) {
+                ObjectAnimator.ofFloat(splashScreenViewProvider.view, View.ALPHA, 1f, 0f).apply {
+                    duration = SPLASH_FADE_MS
+                    addListener(object : AnimatorListenerAdapter() {
+                        override fun onAnimationEnd(animation: Animator) {
+                            // The system expects the app to remove the view itself.
+                            splashScreenViewProvider.remove()
+                        }
+                    })
+                    start()
+                }
+            }
+        })
+    }
+
+    /**
+     * Safety net. Shares arrive at [ShareRelayActivity] directly (it holds the share
+     * intent filters), so none should reach this activity inside another task. One
+     * that still does, such as an explicit start or a stale share shortcut, is
+     * detected by "not the root of our task" and handed to the relay, which forwards
+     * it into our own task once it is resumed (see its documentation for why the
+     * order matters).
+     * Shares with a file stream are excluded: the intent wrapped here carries no
+     * URI grant for the relay to forward.
+     *
+     * @return true if the relay took over and this instance finished.
+     */
+    private fun relayForeignTaskShare(): Boolean {
+        val boot = intent ?: return false
+        if (boot.getBooleanExtra(ShareRelayActivity.EXTRA_RELAUNCHED, false) ||
+            isTaskRoot ||
+            boot.streamUri() != null
+        ) {
+            return false
+        }
+        return try {
+            // Same task, no flags: a plain start the system always honors.
+            startActivity(
+                Intent(this, ShareRelayActivity::class.java)
+                    .putExtra(ShareRelayActivity.EXTRA_SHARE_INTENT, boot)
+            )
+            finish()
+            true
+        } catch (t: Throwable) {
+            // Never expected. Boot normally in this task: visible and functional, if in the wrong task.
+            Log.e(TAG, "share relay start failed; booting in place", t)
+            false
+        }
+    }
+
+    /**
+     * WebView switcher checks that run before any UI is built.
+     *  1. A WebView too old for DOCUMENT_START_SCRIPT opens the WebView Manager
+     *     non-cancelable. The user must pick or install a newer one.
+     *  2. If the last launches all crashed, the chosen WebView is assumed broken
+     *     on this device and the user is sent to Settings to pick another.
+     *
+     * @return false if the checks took over and onCreate must stop.
+     */
+    private fun passesWebViewPreLaunchChecks(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return true
+
+        if (!WebViewUtil.isSupported()) {
+            lateinit var dialog: WebViewManagerDialog
+            dialog = WebViewManagerDialog(this) {
+                if (dialog.changedWebView()) restartApp() else finish()
+            }
+            dialog.setCancelable(false)
+            dialog.show()
+            return false
+        }
+
+        if (CrashTracker.hasCrashes()) {
+            Log.w(TAG, "Crash threshold reached; bouncing to WebView Manager")
+            Toast.makeText(this, R.string.webview_pick_another, Toast.LENGTH_LONG).show()
+            CrashTracker.reset()
+            startActivity(Intent(this, SettingsActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            finish()
+            return false
+        }
+        return true
+    }
+
+    /**
+     * Restores the WebView's back/forward list after the activity was recreated
+     * or the process killed, returning the URL to navigate once proxy routing is ready.
+     */
+    private fun restoreWebViewHistoryUrl(saved: Bundle): String? = try {
+        val history = webView.restoreState(saved)
+        val url = history?.currentItem?.url
+        // A blob:, about: or data: current entry cannot be loaded again, so fall back to home.
+        if (history != null && history.size > 0 && url != null &&
+            (url.startsWith("http://") || url.startsWith("https://"))
+        ) {
+            url
+        } else {
+            null
+        }
+    } catch (t: Throwable) {
+        Log.e(TAG, "WebView state restore failed", t)
+        null
+    }
+
+    /**
+     * Ensures WebView proxy state matches current preferences & system VPN state before running [onReady].
+     * - Embedded mode: starts/rebinds `libmihomo.so` + `ProxyController`; falls back cleanly if startup fails.
+     * - Non-embedded / external VPN mode: stops any leftover core and clears `ProxyController` before navigating.
+     */
+    internal fun ensureProxyReadyThen(
+        fallbackUrlForAutoClash: String? = null,
+        onReady: () -> Unit,
+    ) {
+        if (isFinishing || isDestroyed) return
+        if (EmbeddedProxyManager.shouldUseEmbedded(this)) {
+            EmbeddedProxyManager.cancelIdleStop()
+            if (EmbeddedProxyManager.isWebViewProxyBoundToCurrentPort()) {
+                onReady()
+                return
+            }
+            EmbeddedProxyManager.ensureStarted(applicationContext, applyToWebView = true) { ok ->
+                if (isFinishing || isDestroyed) return@ensureStarted
+                if (ok) {
+                    onReady()
+                } else {
+                    Log.w(TAG, "Embedded core failed (${EmbeddedProxyManager.lastError}); falling back to direct/Clash")
+                    EmbeddedProxyManager.clearWebViewProxy {
+                        if (isFinishing || isDestroyed) return@clearWebViewProxy
+                        if (fallbackUrlForAutoClash != null && ClashAutoBridge.maybeStartOnForeground(this)) {
+                            pendingAutoClashUrl = fallbackUrlForAutoClash
+                            autoClashSilentRetried = false
+                            clashAutoStartGraceUntilMs = SystemClock.elapsedRealtime() + 8_500L
+                            startWaitingForAutoClashVpn()
+                        } else {
+                            onReady()
+                        }
+                    }
+                }
+            }
+        } else {
+            if (EmbeddedProxyManager.isRunning() || EmbeddedProxyManager.isWebViewProxyApplied) {
+                EmbeddedProxyManager.stopNow(applicationContext, clearWebView = true) {
+                    if (!isFinishing && !isDestroyed) onReady()
+                }
+            } else {
+                EmbeddedProxyManager.clearWebViewProxy {
+                    if (!isFinishing && !isDestroyed) onReady()
+                }
+            }
+        }
+    }
+
+    /**
+     * Logcat-only: the panel's refresh-rate situation, to tell whether an OEM
+     * throttles third-party apps to 60 Hz while Chrome runs at 90/120 Hz.
+     */
+    @Suppress("DEPRECATION")
+    private fun logDisplayModes() {
+        if (!BuildConfig.EXPERIMENTAL || Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
+        try {
+            val display = windowManager.defaultDisplay
+            val current = display.mode
+            val supported = display.supportedModes.joinToString(" ") {
+                String.format(Locale.US, "%dx%d@%.0f", it.physicalWidth, it.physicalHeight, it.refreshRate)
+            }
+            Log.d(
+                TAG,
+                String.format(
+                    Locale.US, "display: current mode %dx%d@%.0fHz, supported: %s",
+                    current.physicalWidth, current.physicalHeight, current.refreshRate, supported
+                )
+            )
+        } catch (t: Throwable) {
+            Log.e(TAG, "display mode query failed", t)
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (consumeQuickAskIntent(intent)) {
+            val view = webViewOrNull
+            if (view != null) {
+                val cur = (view.url ?: "").substringBefore('?').trimEnd('/')
+                val home = SiteConfig.HOME_URL.trimEnd('/')
+                val alreadyOnHome = cur == home || cur == "$home/app"
+                if (EmbeddedProxyManager.shouldUseEmbedded(this)) {
+                    ensureProxyReadyThen(fallbackUrlForAutoClash = SiteConfig.HOME_URL) {
+                        if (initialLoadComplete && !webClients.mainFrameLoadFailed && alreadyOnHome) {
+                            if (isForeground && !isWebViewPaused && !timersPaused) {
+                                dispatchPendingQuickAsk()
+                            }
+                        } else {
+                            initialLoadComplete = false
+                            webClients.mainFrameLoadFailed = false
+                            if (::loadingScreen.isInitialized) {
+                                loadingScreen.overlay.visibility = View.VISIBLE
+                                loadingScreen.updateLogoForTheme()
+                                loadingScreen.startLogoAnimation()
+                            }
+                            view.loadSiteUrl(SiteConfig.HOME_URL)
+                        }
+                    }
+                } else if (ClashAutoBridge.willAutoStart(this)) {
+                    // VPN is currently off: start Clash immediately here as well (translucent
+                    // QuickAskOverlayActivity or RemoteInput replies only pause/resume MainActivity
+                    // without firing onStart(), so relying on onStart() alone would stall on splash!).
+                    EmbeddedProxyManager.stopNow(applicationContext, clearWebView = true)
+                    initialLoadComplete = false
+                    webClients.mainFrameLoadFailed = false
+                    pendingAutoClashUrl = SiteConfig.HOME_URL
+                    autoClashSilentRetried = false
+                    clashAutoStartGraceUntilMs = SystemClock.elapsedRealtime() + 8_500L
+                    if (::loadingScreen.isInitialized) {
+                        loadingScreen.overlay.visibility = View.VISIBLE
+                        loadingScreen.updateLogoForTheme()
+                        loadingScreen.startLogoAnimation()
+                    }
+                    ClashAutoBridge.maybeStartOnForeground(this)
+                    startWaitingForAutoClashVpn()
+                } else {
+                    ensureProxyReadyThen {
+                        if (initialLoadComplete && !webClients.mainFrameLoadFailed && alreadyOnHome) {
+                            // Only dispatch immediately if WebView is already live & foregrounded;
+                            // otherwise onStart() will dispatch right after resuming WebView & timers!
+                            if (isForeground && !isWebViewPaused && !timersPaused) {
+                                dispatchPendingQuickAsk()
+                            }
+                        } else {
+                            initialLoadComplete = false
+                            webClients.mainFrameLoadFailed = false
+                            if (::loadingScreen.isInitialized) {
+                                loadingScreen.overlay.visibility = View.VISIBLE
+                                loadingScreen.updateLogoForTheme()
+                                loadingScreen.startLogoAnimation()
+                            }
+                            view.loadSiteUrl(SiteConfig.HOME_URL)
+                        }
+                    }
+                }
+            }
+            return
+        }
+        if (consumeNewChatAction(intent)) {
+            ensureProxyReadyThen(fallbackUrlForAutoClash = SiteConfig.HOME_URL) {
+                webViewOrNull?.loadSiteUrl(SiteConfig.HOME_URL)
+            }
+            return
+        }
+        consumeOpenChatUrl(intent)?.let { chatUrl ->
+            ensureProxyReadyThen(fallbackUrlForAutoClash = chatUrl) {
+                webViewOrNull?.loadSiteUrl(chatUrl)
+            }
+            return
+        }
+        ensureProxyReadyThen {
+            share.handleShareIntent(intent)
+        }
+    }
+
+    /** Extracts Quick-Ask overlay / widget / RemoteInput prompt and refreshes the notification banner. */
+    private fun consumeQuickAskIntent(intent: Intent?): Boolean {
+        val target = intent ?: return false
+        if (target.action != LocalNotifier.ACTION_QUICK_ASK) return false
+        val token = target.getStringExtra(LocalNotifier.EXTRA_INTERNAL_TOKEN)
+        target.removeExtra(LocalNotifier.EXTRA_INTERNAL_TOKEN)
+        if (token.isNullOrBlank() || token != getOrCreateInternalIntentToken()) {
+            Log.w(TAG, "Rejected unauthenticated ACTION_QUICK_ASK intent")
+            target.action = null
+            return false
+        }
+        val remoteReply = RemoteInput.getResultsFromIntent(target)
+            ?.getCharSequence(LocalNotifier.KEY_QUICK_ASK_TEXT)
+            ?.toString()
+            ?.trim()
+            .orEmpty()
+        val directPrompt = target.getStringExtra(LocalNotifier.EXTRA_DIRECT_PROMPT)?.trim().orEmpty()
+        val reply = remoteReply.ifEmpty { directPrompt }
+        val mountMcp = target.getBooleanExtra(LocalNotifier.EXTRA_MOUNT_MCP, false)
+        val autoFocus = target.getBooleanExtra(LocalNotifier.EXTRA_AUTO_FOCUS, false)
+        val autoSend = target.getBooleanExtra(LocalNotifier.EXTRA_AUTO_SEND, false) && reply.isNotEmpty()
+        val widgetAction = target.getStringExtra(LocalNotifier.EXTRA_WIDGET_ACTION)
+            ?.takeIf { it == LocalNotifier.WIDGET_ACTION_ATTACH || it == LocalNotifier.WIDGET_ACTION_VOICE }
+        val attachUris = mutableListOf<android.net.Uri>()
+        val clip = target.clipData
+        if (clip != null && clip.itemCount > 0) {
+            for (i in 0 until clip.itemCount) {
+                clip.getItemAt(i)?.uri?.let { attachUris.add(it) }
+            }
+        } else {
+            target.data?.let { attachUris.add(it) }
+        }
+        target.action = null
+        target.data = null
+        target.clipData = null
+        target.removeExtra(LocalNotifier.EXTRA_DIRECT_PROMPT)
+        target.removeExtra(LocalNotifier.EXTRA_MOUNT_MCP)
+        target.removeExtra(LocalNotifier.EXTRA_AUTO_FOCUS)
+        target.removeExtra(LocalNotifier.EXTRA_AUTO_SEND)
+        target.removeExtra(LocalNotifier.EXTRA_WIDGET_ACTION)
+        if (reply.isNotEmpty() || mountMcp || autoFocus || widgetAction != null || attachUris.isNotEmpty()) {
+            share.cancelOverlayStaging()
+            pendingQuickAskText = reply.take(8_000)
+            pendingQuickAskMountMcp = mountMcp
+            pendingQuickAskAutoFocus = autoFocus && !autoSend && widgetAction == null && attachUris.isEmpty()
+            pendingQuickAskAutoSend = autoSend && widgetAction == null
+            pendingQuickAskAction = widgetAction
+            pendingQuickAskAttachReady = false
+            pendingQuickAskAttachLoading = attachUris.isNotEmpty()
+            if (attachUris.isNotEmpty()) {
+                share.stageOverlayFiles(attachUris) { ok ->
+                    pendingQuickAskAttachLoading = false
+                    pendingQuickAskAttachReady = ok
+                    if (initialLoadComplete && isForeground && !isWebViewPaused && !timersPaused) {
+                        dispatchPendingQuickAsk()
+                    }
+                }
+            }
+        }
+        // Re-post immediately so Android clears any RemoteInput spinner on the notification banner.
+        LocalNotifier.syncQuickAskBanner(this, force = true)
+        return true
+    }
+
+    /** Delivers a queued Quick-Ask prompt / attachment / composer action / user-confirmed send into Gemini. */
+    internal fun dispatchPendingQuickAsk() {
+        if (pendingQuickAskAttachLoading) return
+        if (!initialLoadComplete || webClients.mainFrameLoadFailed || pendingAutoClashUrl != null) return
+        val text = pendingQuickAskText
+        val mountMcp = pendingQuickAskMountMcp
+        val autoFocus = pendingQuickAskAutoFocus
+        val autoSend = pendingQuickAskAutoSend
+        val widgetAction = pendingQuickAskAction
+        val hasAttach = pendingQuickAskAttachReady
+        if (text == null && !mountMcp && !autoFocus && widgetAction == null && !hasAttach) return
+        val view = webViewOrNull ?: return
+        if (isFinishing || isDestroyed) return
+        val url = view.url ?: ""
+        if (!url.startsWith("https://${SiteConfig.HOME_HOST}")) return
+
+        pendingQuickAskText = null
+        pendingQuickAskMountMcp = false
+        pendingQuickAskAutoFocus = false
+        pendingQuickAskAutoSend = false
+        pendingQuickAskAction = null
+        pendingQuickAskAttachReady = false
+        share.markShareActive()
+
+        if (widgetAction != null) {
+            val jsAction = JSONObject.quote(widgetAction)
+            view.evaluateJavascript(
+                "try{window.__geminiTriggerComposerAction&&window.__geminiTriggerComposerAction($jsAction)}catch(e){}",
+                null,
+            )
+            return
+        }
+
+        val jsText = JSONObject.quote(text ?: "")
+        val jsMount = if (mountMcp) "true" else "false"
+        val jsFocus = if (autoFocus) "true" else "false"
+        val jsSend = if (autoSend) "true" else "false"
+
+        if (hasAttach) {
+            share.pumpOverlayFilesToWebView { pumped ->
+                if (isFinishing || isDestroyed) return@pumpOverlayFilesToWebView
+                val targetView = webViewOrNull ?: return@pumpOverlayFilesToWebView
+                val jsHasPumped = if (pumped) "true" else "false"
+                targetView.evaluateJavascript(
+                    "try{window.__geminiPrefillPrompt&&window.__geminiPrefillPrompt($jsText,$jsMount,$jsFocus,$jsSend,true,$jsHasPumped)}catch(e){}",
+                    null,
+                )
+            }
+            return
+        }
+
+        view.evaluateJavascript(
+            "try{window.__geminiPrefillPrompt&&window.__geminiPrefillPrompt($jsText,$jsMount,$jsFocus,$jsSend,false,false)}catch(e){}",
+            null,
+        )
+        if (autoFocus && !autoSend && !hasAttach) {
+            view.postDelayed({
+                if (isFinishing || isDestroyed || !isForeground) return@postDelayed
+                try {
+                    view.requestFocus()
+                    val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+                    imm?.showSoftInput(view, InputMethodManager.SHOW_IMPLICIT)
+                } catch (_: Throwable) {
+                }
+            }, 320L)
+        }
+    }
+
+    /**
+     * Returns true when [intent] is the launcher shortcut "发起新对话" and clears its
+     * action so the next recreation cannot replay it.
+     */
+    private fun consumeNewChatAction(intent: Intent?): Boolean {
+        val target = intent ?: return false
+        if (target.action != ACTION_NEW_CHAT) return false
+        target.action = null
+        return true
+    }
+
+    /** Returns a validated recent-conversation URL when launched from a dynamic shortcut. */
+    private fun consumeOpenChatUrl(intent: Intent?): String? {
+        val target = intent ?: return null
+        if (target.action != ACTION_OPEN_CHAT) return null
+        val url = target.getStringExtra(EXTRA_CHAT_URL)
+        target.action = null
+        target.removeExtra(EXTRA_CHAT_URL)
+        return url?.takeIf { RecentShortcuts.isValidChatUrl(it) }
+    }
+
+    private fun unregisterVpnWaitCallback() {
+        val cb = vpnWaitCallback ?: return
+        vpnWaitCallback = null
+        runCatching {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            cm?.unregisterNetworkCallback(cb)
+        }
+    }
+
+    private fun startWaitingForAutoClashVpn() {
+        val token = ++postClashPollToken
+        unregisterVpnWaitCallback()
+        if (ClashAutoBridge.isVpnActive(this)) {
+            onAutoClashVpnReady(token)
+            return
+        }
+        // Instant event-driven callback the exact millisecond tun0 comes online (API 21+).
+        // Must remove NET_CAPABILITY_NOT_VPN (added by default by Builder) or VPN networks never match!
+        runCatching {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            if (cm != null) {
+                val req = NetworkRequest.Builder()
+                    .addTransportType(NetworkCapabilities.TRANSPORT_VPN)
+                    .removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+                    .build()
+                val cb = object : ConnectivityManager.NetworkCallback() {
+                    override fun onAvailable(network: Network) {
+                        mainHandler.post { onAutoClashVpnReady(token) }
+                    }
+                }
+                cm.registerNetworkCallback(req, cb)
+                vpnWaitCallback = cb
+            }
+        }
+        // Fast 150ms fallback poll in case an OEM delays NetworkCallback delivery for VPN interfaces.
+        schedulePostClashReload(attempt = 0, token = token)
+    }
+
+    private fun onAutoClashVpnReady(token: Int) {
+        if (isFinishing || isDestroyed || token != postClashPollToken) return
+        val nextToken = ++postClashPollToken
+        unregisterVpnWaitCallback()
+        // Short 180ms grace for Clash Meta DNS + route table warmup (with 1 silent auto-retry safety net).
+        mainHandler.postDelayed({
+            if (isFinishing || isDestroyed || nextToken != postClashPollToken) return@postDelayed
+            if (!isForeground) {
+                // User switched away while Clash was booting: keep pendingAutoClashUrl so next onStart()
+                // loads immediately without restarting 60fps splash animations or loading in background!
+                return@postDelayed
+            }
+            webClients.dismissOfflineDialog()
+            val deferredUrl = pendingAutoClashUrl
+            pendingAutoClashUrl = null
+            autoClashSilentRetried = false
+            clashAutoStartGraceUntilMs = SystemClock.elapsedRealtime() + 4_000L
+            val view = webViewOrNull
+            if (view != null && (deferredUrl != null || !initialLoadComplete || webClients.mainFrameLoadFailed)) {
+                initialLoadComplete = false
+                webClients.mainFrameLoadFailed = false
+                if (::loadingScreen.isInitialized) {
+                    loadingScreen.overlay.visibility = View.VISIBLE
+                    loadingScreen.startLogoAnimation()
+                }
+                val target = deferredUrl ?: view.url
+                    ?.takeIf { it.startsWith("https://${SiteConfig.HOME_HOST}") }
+                    ?: SiteConfig.HOME_URL
+                view.loadSiteUrl(target)
+            }
+        }, 180L)
+    }
+
+    private fun schedulePostClashReload(attempt: Int, token: Int) {
+        if (isFinishing || isDestroyed || token != postClashPollToken) return
+        if (attempt >= 50) {
+            // Safety valve (~7.5s): never hang forever on splash if VPN failed to come up.
+            unregisterVpnWaitCallback()
+            if (!isForeground) return
+            val fallbackUrl = pendingAutoClashUrl
+            pendingAutoClashUrl = null
+            clashAutoStartGraceUntilMs = 0L
+            val view = webViewOrNull
+            if (view != null && (fallbackUrl != null || !initialLoadComplete || webClients.mainFrameLoadFailed)) {
+                webClients.mainFrameLoadFailed = false
+                view.loadSiteUrl(fallbackUrl ?: SiteConfig.HOME_URL)
+            }
+            return
+        }
+        mainHandler.postDelayed({
+            if (isFinishing || isDestroyed || token != postClashPollToken) return@postDelayed
+            if (ClashAutoBridge.isVpnActive(this)) {
+                onAutoClashVpnReady(token)
+            } else {
+                schedulePostClashReload(attempt + 1, token)
+            }
+        }, 150L)
+    }
+
+    private fun finalizeBackgroundPause() {
+        mainHandler.removeCallbacks(pauseFallbackRunnable)
+        if (isForeground || isDestroyed) return
+        if (!isWebViewPaused) {
+            isWebViewPaused = true
+            try {
+                webViewOrNull?.onPause()
+                popups.pauseAll()
+            } catch (t: Throwable) {
+                Log.w(TAG, "finalizeBackgroundPause failed", t)
+            }
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        isForeground = true
+        // Defer non-critical Binder IPC (notifications & widget sync) until after the first UI frame draws.
+        Looper.myQueue().addIdleHandler {
+            if (!isFinishing && !isDestroyed && isForeground) {
+                LocalNotifier.cancelAll(this)
+                LocalNotifier.syncQuickAskBanner(this)
+                GeminiWidgetProvider.refreshAll(this)
+            }
+            false
+        }
+        mainHandler.removeCallbacks(pauseFallbackRunnable)
+        mainHandler.removeCallbacks(pauseTimersRunnable)
+
+        val resumeWebViewAndTimers = {
+            if (!isFinishing && !isDestroyed && isForeground) {
+                if (isWebViewPaused) {
+                    isWebViewPaused = false
+                    try {
+                        webViewOrNull?.onResume()
+                        popups.resumeAll()
+                    } catch (t: Throwable) {
+                        Log.w(TAG, "onStart webView resume failed", t)
+                    }
+                }
+                if (timersPaused) {
+                    try {
+                        webViewOrNull?.resumeTimers()
+                    } catch (t: Throwable) {
+                        Log.w(TAG, "resumeTimers failed", t)
+                    }
+                    timersPaused = false
+                }
+                if (!initialLoadComplete && ::loadingScreen.isInitialized && loadingScreen.overlay.visibility == View.VISIBLE) {
+                    loadingScreen.startLogoAnimation()
+                }
+                applyRendererPriority(foreground = true)
+                webViewOrNull?.let { view ->
+                    syncRuntimeStateToWebView(view)
+                    if (initialLoadComplete && (pendingQuickAskText != null || pendingQuickAskMountMcp || pendingQuickAskAutoFocus || pendingQuickAskAction != null || pendingQuickAskAttachReady)) {
+                        view.postDelayed({ dispatchPendingQuickAsk() }, 140L)
+                    }
+                }
+            }
+        }
+
+        if (EmbeddedProxyManager.shouldUseEmbedded(this)) {
+            EmbeddedProxyManager.cancelIdleStop()
+            if (!EmbeddedProxyManager.isWebViewProxyBoundToCurrentPort()) {
+                // Rebind ProxyController BEFORE waking paused WebView/timers so SPA heartbeats never hit a dead port!
+                EmbeddedProxyManager.ensureStarted(applicationContext, applyToWebView = true) { ok ->
+                    if (!ok && !isFinishing && !isDestroyed) {
+                        EmbeddedProxyManager.clearWebViewProxy { resumeWebViewAndTimers() }
+                    } else {
+                        resumeWebViewAndTimers()
+                    }
+                }
+            } else {
+                resumeWebViewAndTimers()
+            }
+        } else {
+            // If user switched to external VPN or disabled embedded core, release local core & proxy override cleanly.
+            val hadEmbedded = EmbeddedProxyManager.isRunning() || EmbeddedProxyManager.isWebViewProxyApplied
+            if (hadEmbedded) {
+                EmbeddedProxyManager.stopNow(applicationContext, clearWebView = true) {
+                    resumeWebViewAndTimers()
+                }
+            } else {
+                resumeWebViewAndTimers()
+            }
+            val clashJustStarted = ClashAutoBridge.maybeStartOnForeground(this)
+            if (clashJustStarted || pendingAutoClashUrl != null) {
+                clashAutoStartGraceUntilMs = SystemClock.elapsedRealtime() + 8_500L
+                startWaitingForAutoClashVpn()
+            }
+        }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        isForeground = false
+        // Leaving the app invalidates pending shared files so they can never
+        // silently hijack a later file-picker invocation — EXCEPT during an active
+        // auto-Clash startup / Quick-Ask overlay handoff (ExternalControlActivity briefly covers us).
+        if (!isWaitingForAutoClash() && !pendingQuickAskAttachReady && !pendingQuickAskAttachLoading) {
+            share.pendingShareFileUri = null
+            share.pendingShareFileUris = null
+        }
+        if (::loadingScreen.isInitialized) loadingScreen.onStop()
+        applyRendererPriority(foreground = false)
+        val view = webViewOrNull
+        val allowBgWatch = !isEffectivePowerSaver() && isBackgroundNotifyEnabled() && LocalNotifier.hasPermission(this)
+        // Schedule default idle core stop unconditionally BEFORE evaluateJavascript so even if view == null,
+        // JS throws, or user backgrounds within <80ms warmup, the core never stays alive forever.
+        EmbeddedProxyManager.scheduleIdleStop(EMBEDDED_IDLE_STOP_MS)
+        // Schedule fallback timer freeze BEFORE evaluateJavascript so async/sync callback always wins cleanly.
+        mainHandler.removeCallbacks(pauseTimersRunnable)
+        val defaultFreezeDelay = if (isEffectivePowerSaver()) POWER_SAVER_FREEZE_DELAY_MS else BACKGROUND_FREEZE_DELAY_MS
+        mainHandler.postDelayed(pauseTimersRunnable, defaultFreezeDelay)
+        if (view != null) {
+            mainHandler.removeCallbacks(pauseFallbackRunnable)
+            val pauseFallbackMs = if (allowBgWatch) BACKGROUND_WATCH_PROBE_FALLBACK_MS else BACKGROUND_PAUSE_FALLBACK_MS
+            mainHandler.postDelayed(pauseFallbackRunnable, pauseFallbackMs)
+            try {
+                lastSyncedActive = false
+                val script = if (allowBgWatch) {
+                    "window.__geminiOnBackground?window.__geminiOnBackground():(window.__geminiSetActive&&window.__geminiSetActive(false),false)"
+                } else {
+                    "window.__geminiSetActive&&window.__geminiSetActive(false);false"
+                }
+                view.evaluateJavascript(script) { raw ->
+                    if (isForeground || isDestroyed) return@evaluateJavascript
+                    if (allowBgWatch && raw == "true") {
+                        // Gemini is actively streaming a reply: keep watching up to 25s for completion/MCP prompt, then freeze.
+                        mainHandler.removeCallbacks(pauseFallbackRunnable)
+                        mainHandler.postDelayed(pauseFallbackRunnable, BACKGROUND_WATCH_MAX_MS)
+                        mainHandler.removeCallbacks(pauseTimersRunnable)
+                        mainHandler.postDelayed(pauseTimersRunnable, BACKGROUND_WATCH_MAX_MS + 1_500L)
+                        if (EmbeddedProxyManager.isRunning()) {
+                            EmbeddedProxyManager.scheduleIdleStop(BACKGROUND_WATCH_MAX_MS + EMBEDDED_IDLE_STOP_MS)
+                        }
+                    } else {
+                        // Idle in background: freeze WebView immediately and pause JS timers in 2s for 0% standby CPU.
+                        finalizeBackgroundPause()
+                        mainHandler.removeCallbacks(pauseTimersRunnable)
+                        mainHandler.postDelayed(pauseTimersRunnable, IDLE_BACKGROUND_FREEZE_DELAY_MS)
+                        if (EmbeddedProxyManager.isRunning()) {
+                            EmbeddedProxyManager.scheduleIdleStop(EMBEDDED_IDLE_STOP_MS)
+                        }
+                    }
+                }
+            } catch (t: Throwable) {
+                Log.w(TAG, "notify background state failed", t)
+                finalizeBackgroundPause()
+            }
+        } else {
+            finalizeBackgroundPause()
+        }
+    }
+
+    /** Called by [WebAppBridge.onBackgroundEvent] on the UI thread when a reply finishes or MCP prompt opens in background. */
+    internal fun onBackgroundEventReceived(kind: String) {
+        if (isForeground || isFinishing || isDestroyed) return
+        LocalNotifier.notifyBackgroundEvent(this, kind)
+        // Once notified, immediately pause WebView + timers to conserve battery.
+        finalizeBackgroundPause()
+        mainHandler.removeCallbacks(pauseTimersRunnable)
+        pauseTimersRunnable.run()
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+            resumeSnapshot?.releaseNow()
+        }
+    }
+
+    private fun registerPowerSaveReceiver() {
+        if (powerReceiverRegistered) return
+        try {
+            val filter = IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
+            ContextCompat.registerReceiver(this, powerSaveReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+            powerReceiverRegistered = true
+        } catch (t: Throwable) {
+            Log.w(TAG, "registerPowerSaveReceiver failed", t)
+        }
+    }
+
+    private fun unregisterPowerSaveReceiver() {
+        if (!powerReceiverRegistered) return
+        powerReceiverRegistered = false
+        try {
+            unregisterReceiver(powerSaveReceiver)
+        } catch (t: Throwable) {
+            Log.w(TAG, "unregisterPowerSaveReceiver failed", t)
+        }
+    }
+
+    private fun isSystemPowerSaveMode(): Boolean = try {
+        val pm = getSystemService(POWER_SERVICE) as? PowerManager
+        pm?.isPowerSaveMode == true
+    } catch (t: Throwable) {
+        false
+    }
+
+    /** True when either the in-app Power Saver toggle or Android system Battery Saver is active. */
+    internal fun isEffectivePowerSaver(): Boolean = isPowerSaverEnabled() || isSystemPowerSaveMode()
+
+    private fun applyRendererPriority(foreground: Boolean) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        try {
+            if (foreground) {
+                webViewOrNull?.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
+            } else {
+                webViewOrNull?.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_WAIVED, true)
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "setRendererPriorityPolicy($foreground) failed", t)
+        }
+    }
+
+    /**
+     * Wires up the main WebView: the initial instance from the layout, or the
+     * fresh one after a renderer crash.
+     */
+    private fun setupMainWebView() {
+        configureWebView(webView.settings)
+        webClients.attachTo(webView)
+        downloads.attachTo(webView)
+        imageActions.attachTo(webView)
+        PageScripts.installAtDocumentStart(webView)
+        applyRendererPriority(foreground = true)
+        // Warm Safe Browsing asynchronously here (after passesWebViewPreLaunchChecks & early Clash boot)
+        // so it never blocks App.onCreate() or breaks CrashTracker recovery!
+        runCatching {
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.START_SAFE_BROWSING)) {
+                WebViewCompat.startSafeBrowsing(applicationContext, null)
+            }
+        }
+    }
+
+    /** Replaces a dead main WebView with a fresh one (renderer crash path). */
+    internal fun recreateMainWebView() {
+        val dead = webView
+        webClients.cancelPendingCallbacks(dead)
+        clearRuntimeSyncCache()
+        try {
+            rootLayout.removeView(dead)
+            // destroy() is deferred: this runs inside onRenderProcessGone of the
+            // dead WebView, and destroying it from within that callback crashes
+            // some Chromium builds (Android 15).
+            rootLayout.post {
+                try {
+                    dead.destroy()
+                } catch (t: Throwable) {
+                    Log.e(TAG, "deferred main WebView destroy failed", t)
+                }
+            }
+        } catch (t: Throwable) {
+            Log.e(TAG, "Error destroying dead WebView", t)
+        }
+        webView = WebView(this).apply {
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            )
+        }
+        rootLayout.addView(webView, 0)
+        setupMainWebView()
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun configureWebView(settings: WebSettings) {
+        settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            blockNetworkImage = false
+
+            // Explicit security posture instead of platform defaults, which shift
+            // with targetSdk: no local file or content access from the page, Safe
+            // Browsing on, and no http:// subresources inside the HTTPS page
+            // (Gemini and Google's sign-in hosts are HTTPS-only).
+            allowFileAccess = false
+            allowContentAccess = false
+            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) safeBrowsingEnabled = true
+
+            cacheMode = WebSettings.LOAD_DEFAULT
+            mediaPlaybackRequiresUserGesture = false
+
+            // Needed so window.open() from sign-in and share menus reaches onCreateWindow.
+            setSupportMultipleWindows(true)
+            javaScriptCanOpenWindowsAutomatically = true
+
+            userAgentString = SiteConfig.USER_AGENT
+
+            useWideViewPort = true
+            loadWithOverviewMode = true
+            builtInZoomControls = true
+            setSupportZoom(true)
+            displayZoomControls = false
+        }
+
+        // Applies textZoom from prefs and AndroidX WebKit enhancements (algorithmic
+        // darkening on supported WebViews, media playback without a user gesture).
+        webView.applyWebKitEnhancements()
+
+        webView.requestFocusFromTouch()
+        applyWebViewBackground(webView)
+
+        // Gemini embeds Google frames and media from other Google domains that read the
+        // signed-in session, so the main page keeps third-party cookies (SiteConfig has the
+        // reasoning). Popups always keep them: the sign-in redirect chain needs them.
+        CookieManager.getInstance().setAcceptThirdPartyCookies(webView, SiteConfig.MAIN_THIRD_PARTY_COOKIES)
+
+        // chrome://inspect only in experimental builds, never in release.
+        if (BuildConfig.EXPERIMENTAL) WebView.setWebContentsDebuggingEnabled(true)
+
+        webView.addJavascriptInterface(WebAppBridge(this, webView), WebAppBridge.NAME)
+    }
+
+    /**
+     * Solid WebView background matching the theme. The default is opaque white,
+     * which flashes on every reload, renderer rebuild and popup navigation
+     * before the site's CSS paints. Only that pre-paint flash depends on it.
+     */
+    internal fun applyWebViewBackground(target: WebView) {
+        target.setBackgroundColor(pageBackground)
+    }
+
+    /**
+     * Pins the window and root layout to the page background. Without it, the
+     * one-frame gap when the GPU surface is recreated on resume shows the
+     * theme's pure black colorBackground through the transparent root (the
+     * "black flash"). This is the reliable first defense; [ResumeSnapshot] is
+     * the stronger mask on top when its PixelCopy finishes in time.
+     */
+    private fun applyBackgroundColors() {
+        val color = pageBackground
+        try {
+            window.setBackgroundDrawable(ColorDrawable(color))
+        } catch (t: Throwable) {
+            Log.e(TAG, "window setBackgroundDrawable threw", t)
+        }
+        if (::rootLayout.isInitialized) rootLayout.setBackgroundColor(color)
+    }
+
+    /**
+     * Re-applies the status and navigation bar colors and icon appearance from
+     * the current configuration. The theme sets them once at window creation,
+     * and uiMode, orientation and screen size are in configChanges (to keep the
+     * WebView and its conversation alive when the system toggles dark mode or the
+     * device rotates), so the activity is not recreated and the bars would keep the
+     * old mode. Idempotent when nothing changed.
+     */
+    @Suppress("DEPRECATION")
+    private fun applySystemBarColors() {
+        try {
+            val dark = effectiveDarkTheme
+            if (lastAppliedBarDark == dark) return
+            val barColor = if (dark) Color.BLACK else LIGHT_PAGE_BAR_COLOR
+            val lightBars = !dark
+            window.statusBarColor = barColor
+            // No system contrast scrim, which some OEMs (MIUI / HyperOS / One UI) draw as a light
+            // strip under the gesture handle.
+            val navColor = if (dark) Color.BLACK else barColor
+            window.navigationBarColor = navColor
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) window.navigationBarDividerColor = navColor
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) window.isNavigationBarContrastEnforced = false
+
+            // Modern WindowInsetsController (Android 11+ / HyperOS / One UI):
+            // deprecated systemUiVisibility alone leaves black status-bar icons invisible on black bars.
+            WindowCompat.getInsetsController(window, window.decorView).apply {
+                isAppearanceLightStatusBars = lightBars
+                isAppearanceLightNavigationBars = lightBars
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+                    WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+                val appearance = if (lightBars) mask else 0
+                window.insetsController?.setSystemBarsAppearance(appearance, mask)
+            }
+
+            val decor = window.decorView
+            var flags = decor.systemUiVisibility
+            flags = flags.withFlag(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR, lightBars)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                flags = flags.withFlag(View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR, lightBars)
+            }
+            decor.systemUiVisibility = flags
+            lastAppliedBarDark = dark
+        } catch (t: Throwable) {
+            Log.e(TAG, "applySystemBarColors failed", t)
+        }
+    }
+
+    private fun Int.withFlag(flag: Int, enabled: Boolean): Int =
+        if (enabled) this or flag else this and flag.inv()
+
+    /** Last theme reported by the page; initialized from prefs so cold boot matches last session. */
+    private var pageDark: Boolean? = null
+
+    /** True when the Gemini page itself is dark (wins over system light mode). */
+    internal val effectiveDarkTheme: Boolean
+        get() = pageDark ?: getLastPageIsDark()
+
+    /** Called by [WebAppBridge.onPageTheme] on the UI thread. */
+    internal fun onPageThemeChanged(dark: Boolean) {
+        if (lastPersistedDark != dark) {
+            setLastPageIsDark(dark)
+            lastPersistedDark = dark
+        }
+        if (pageDark == dark) {
+            applySystemBarColors()
+            return
+        }
+        pageDark = dark
+        applyBackgroundColors()
+        applySystemBarColors()
+        if (::loadingScreen.isInitialized) loadingScreen.updateLogoForTheme()
+        webViewOrNull?.let(::applyWebViewBackground)
+    }
+
+    internal fun clearRuntimeSyncCache() {
+        lastSyncedAmbient = null
+        lastSyncedSaver = null
+        lastSyncedActive = null
+        lastSyncedMcpChip = null
+    }
+
+    /** Pushes ambient, power-saver, MCP chip, and foreground active state to the live WebView without reloading. */
+    internal fun syncRuntimeStateToWebView(view: WebView, force: Boolean = false) {
+        val ambient = isIosAmbientEnabled()
+        val saver = isEffectivePowerSaver()
+        val active = isForeground
+        val mcpChip = isMcpChipEnabled()
+        val sb = StringBuilder()
+        if (force || lastSyncedAmbient != ambient) {
+            sb.append("window.__geminiSetAmbient&&window.__geminiSetAmbient(").append(ambient).append(");")
+            lastSyncedAmbient = ambient
+        }
+        if (force || lastSyncedSaver != saver) {
+            sb.append("window.__geminiSetPowerSaver&&window.__geminiSetPowerSaver(").append(saver).append(");")
+            lastSyncedSaver = saver
+        }
+        if (force || lastSyncedActive != active) {
+            sb.append("window.__geminiSetActive&&window.__geminiSetActive(").append(active).append(");")
+            lastSyncedActive = active
+        }
+        if (force || lastSyncedMcpChip != mcpChip) {
+            sb.append("window.__geminiSetMcpChip&&window.__geminiSetMcpChip(").append(mcpChip).append(");")
+            lastSyncedMcpChip = mcpChip
+        }
+        if (sb.isEmpty()) return
+        try {
+            view.evaluateJavascript(sb.toString(), null)
+        } catch (t: Throwable) {
+            Log.w(TAG, "syncRuntimeStateToWebView failed", t)
+        }
+    }
+
+    /** Kept for WebClients compatibility; delegates to [syncRuntimeStateToWebView]. */
+    internal fun syncIosAmbientToWebView(view: WebView, force: Boolean = false) {
+        syncRuntimeStateToWebView(view, force)
+    }
+
+    /** Settings "复制页面布局诊断": snapshot of the live page geometry, copied to the clipboard. */
+    private fun runLayoutDiagnostics(view: WebView) {
+        view.evaluateJavascript(LAYOUT_DIAG_JS) { raw ->
+            if (isFinishing || isDestroyed) return@evaluateJavascript
+            val text = try {
+                JSONTokener(raw).nextValue() as? String
+            } catch (t: Throwable) {
+                null
+            } ?: "diag unavailable: $raw"
+            try {
+                val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+                clipboard.setPrimaryClip(ClipData.newPlainText("layout-diag", text))
+                Toast.makeText(this, "布局诊断已复制到剪贴板（${text.length} 字）", Toast.LENGTH_LONG).show()
+            } catch (t: Throwable) {
+                Log.e(TAG, "layout diagnostics copy failed", t)
+            }
+        }
+    }
+
+    /**
+     * The color Gemini paints behind its content, and the color of the bars: light
+     * #FAF9F9, dark #000000, and #0F0F0F on a tablet in landscape. One resource
+     * token carries the whole rule (values, values-night, values-sw600dp-land-night),
+     * so the bars, window, WebView and loading screen can never disagree.
+     */
+    private val pageBackground: Int
+        get() = if (effectiveDarkTheme) Color.BLACK else LIGHT_PAGE_BAR_COLOR
+
+    override fun onPause() {
+        super.onPause()
+        // A pending "press back again" confirmation should not survive leaving the app.
+        lastBackPressTime = 0L
+        // Reaching pause proves this launch was real and interactive. A process
+        // death while backgrounded is then normal lifecycle (OEM task managers
+        // kill background processes aggressively), not a WebView crash, so the
+        // crash counter is reset here to stop background kills from adding up
+        // to a WebView-picker bounce. A genuine crash loop still trips it,
+        // because those launches die in the foreground before the first pause.
+        CrashTracker.reset()
+        val nowMs = SystemClock.elapsedRealtime()
+        if (nowMs - lastPauseCookieFlushMs >= PAUSE_COOKIE_FLUSH_INTERVAL_MS) {
+            lastPauseCookieFlushMs = nowMs
+            CookieManager.getInstance().flush()
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        activeInstance = WeakReference(this)
+        lastAppliedBarDark = null
+        applySystemBarColors()
+        webViewOrNull?.let { view ->
+            // Settings changes apply immediately on return: page zoom & ambient toggle sync.
+            view.applyPageZoomFromPrefs()
+            syncIosAmbientToWebView(view)
+            if (consumePendingReload()) {
+                val reloadAction = {
+                    if (!isFinishing && !isDestroyed) {
+                        webClients.dismissOfflineDialog()
+                        val curUrl = view.url
+                        if (curUrl.isNullOrBlank() || curUrl == "about:blank" || webClients.mainFrameLoadFailed) {
+                            webClients.mainFrameLoadFailed = false
+                            view.loadSiteUrl(SiteConfig.HOME_URL)
+                        } else {
+                            view.reload()
+                        }
+                    }
+                }
+                ensureProxyReadyThen(fallbackUrlForAutoClash = SiteConfig.HOME_URL, onReady = reloadAction)
+            } else {
+                // Detect system VPN toggles from Quick Settings (which pause/resume without calling onStart()).
+                if (EmbeddedProxyManager.shouldUseEmbedded(this)) {
+                    if (!EmbeddedProxyManager.isWebViewProxyBoundToCurrentPort()) {
+                        EmbeddedProxyManager.ensureStarted(applicationContext, applyToWebView = true)
+                    }
+                } else if (EmbeddedProxyManager.isRunning() || EmbeddedProxyManager.isWebViewProxyApplied) {
+                    EmbeddedProxyManager.stopNow(applicationContext, clearWebView = true)
+                }
+            }
+            if (consumePendingLayoutDiagnostics()) runLayoutDiagnostics(view)
+        }
+    }
+
+    /** Persists the back/forward list so [restoreWebViewState] can reopen the conversation. */
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        try {
+            webViewOrNull?.saveState(outState)
+        } catch (t: Throwable) {
+            Log.e(TAG, "WebView saveState failed", t)
+        }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus) {
+            // About to be backgrounded: capture now, while the surface is alive, to mask the resume flash.
+            resumeSnapshot?.capture()
+        } else {
+            // Give the WebView time to repaint before the snapshot goes away.
+            resumeSnapshot?.scheduleFadeOut(ResumeSnapshot.FADE_OUT_DELAY_MS)
+        }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        // uiMode, orientation and screen size are in configChanges, so the activity and
+        // WebView survive a dark-mode switch or a rotation. Everything that was themed at
+        // creation is re-applied by hand, and the resource qualifiers are re-resolved: a
+        // tablet turned to landscape in dark mode moves from #000000 to #0F0F0F.
+        if (::loadingScreen.isInitialized) {
+            loadingScreen.updateLogoForTheme()
+            loadingScreen.overlay.setBackgroundColor(pageBackground)
+        }
+        applyBackgroundColors()
+        lastAppliedBarDark = null
+        applySystemBarColors()
+        webViewOrNull?.let(::applyWebViewBackground)
+    }
+
+    @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
+    override fun onBackPressed() {
+        when {
+            popups.closeTop() -> {
+                lastBackPressTime = 0L
+            }
+            webViewOrNull?.canGoBack() == true -> {
+                lastBackPressTime = 0L
+                webView.goBack()
+            }
+            else -> {
+                val now = SystemClock.elapsedRealtime()
+                if (lastBackPressTime != 0L && now - lastBackPressTime <= BACK_PRESS_EXIT_TIMEOUT_MS) {
+                    lastBackPressTime = 0L
+                    EmbeddedProxyManager.stopNow(applicationContext, clearWebView = false)
+                    ClashAutoBridge.maybeStopOnExit(this)
+                    super.onBackPressed()
+                } else {
+                    lastBackPressTime = now
+                    Toast.makeText(this, R.string.press_back_again_to_exit, Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
+    @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (!fileChooser.onActivityResult(requestCode, resultCode, data)) {
+            super.onActivityResult(requestCode, resultCode, data)
+        }
+    }
+
+    @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        fileChooser.onRequestPermissionsResult(requestCode, grantResults)
+        webPermissions.onRequestPermissionsResult(requestCode)
+        downloads.onRequestPermissionsResult(requestCode, grantResults)
+        if (requestCode == LocalNotifier.REQ_POST_NOTIFICATIONS) {
+            LocalNotifier.syncQuickAskBanner(this, force = true)
+        }
+    }
+
+    override fun onDestroy() {
+        if (!isChangingConfigurations && isFinishing) {
+            EmbeddedProxyManager.stopNow(applicationContext, clearWebView = false)
+            ClashAutoBridge.maybeStopOnTaskRemoved(this)
+        }
+        mainHandler.removeCallbacksAndMessages(null)
+        unregisterPowerSaveReceiver()
+        resumeSnapshot?.releaseNow(permanent = true)
+        pagePrint.release()
+        downloads.release()
+        share.cancelPendingDrop()
+        // A clean destroy is not a crash. Resetting here stops abandoned launches
+        // (swipe-away) from counting toward the "pick another WebView" bounce.
+        CrashTracker.reset()
+        unregisterVpnWaitCallback()
+        popups.destroyAll()
+        webClients.cancelPendingCallbacks(webViewOrNull)
+        webClients.dismissOfflineDialog()
+        // Not initialized when onCreate bailed out early (share relay, pre-launch checks).
+        if (::loadingScreen.isInitialized) loadingScreen.release()
+        if (::webView.isInitialized) {
+            // Documented teardown order: stop, resume timers if paused, detach, remove child views, destroy.
+            try {
+                webView.stopLoading()
+                if (timersPaused) {
+                    try {
+                        webView.resumeTimers()
+                    } catch (_: Throwable) {}
+                    timersPaused = false
+                }
+                rootLayout.removeView(webView)
+                webView.removeAllViews()
+                webView.destroy()
+            } catch (e: Exception) {
+                Log.e(TAG, "Error destroying WebView", e)
+            }
+        }
+        fileChooser.release()
+        webPermissions.release()
+        share.clearPending()
+        pendingQuickAskText = null
+        pendingQuickAskMountMcp = false
+        pendingQuickAskAutoFocus = false
+        pendingQuickAskAutoSend = false
+        pendingQuickAskAction = null
+        pendingQuickAskAttachReady = false
+        pendingQuickAskAttachLoading = false
+        if (activeInstance?.get() === this) activeInstance = null
+        super.onDestroy()
+    }
+
+    internal companion object {
+        const val TAG = SiteConfig.LOG_TAG
+        const val SPLASH_FADE_MS = 150L
+        const val ACTION_NEW_CHAT = "com.tao.gemini.ACTION_NEW_CHAT"
+        const val ACTION_OPEN_CHAT = "com.tao.gemini.ACTION_OPEN_CHAT"
+        const val EXTRA_CHAT_URL = "extra_chat_url"
+        const val BACK_PRESS_EXIT_TIMEOUT_MS = 2000L
+        const val BACKGROUND_PAUSE_FALLBACK_MS = 150L
+        const val BACKGROUND_WATCH_PROBE_FALLBACK_MS = 600L
+        const val BACKGROUND_WATCH_MAX_MS = 25_000L
+        const val IDLE_BACKGROUND_FREEZE_DELAY_MS = 2_000L
+        const val EMBEDDED_IDLE_STOP_MS = 90_000L
+        const val BACKGROUND_FREEZE_DELAY_MS = 30_000L
+        const val PAUSE_COOKIE_FLUSH_INTERVAL_MS = 15_000L
+        const val POWER_SAVER_FREEZE_DELAY_MS = 5_000L
+        /** Gemini's light page background (#FAF9F9), used for the bars on a light page. */
+        const val LIGHT_PAGE_BAR_COLOR = 0xFFFAF9F9.toInt()
+        const val LAYOUT_DIAG_JS =
+            "(function(){try{return window.__geminiUiDiag?window.__geminiUiDiag():" +
+                "'diag unavailable: '+location.href}catch(e){return 'diag error: '+e}})()"
+
+        @Volatile
+        private var activeInstance: WeakReference<MainActivity>? = null
+
+        /** True when MainActivity is currently alive and in foreground. */
+        fun isCurrentlyForeground(): Boolean {
+            val act = activeInstance?.get() ?: return false
+            return !act.isFinishing && !act.isDestroyed && act.isForeground
+        }
+
+        /** Runs layout diagnostics against the live MainActivity WebView to avoid about:blank. */
+        fun runLiveDiagnosticsFromSettings(): Boolean {
+            val act = activeInstance?.get() ?: return false
+            if (act.isFinishing || act.isDestroyed) return false
+            val view = act.webViewOrNull ?: return false
+            val url = view.url ?: ""
+            if (!url.startsWith("https://${SiteConfig.HOME_HOST}")) return false
+            act.runOnUiThread {
+                if (!act.isFinishing && !act.isDestroyed) act.runLayoutDiagnostics(view)
+            }
+            return true
+        }
+    }
+}

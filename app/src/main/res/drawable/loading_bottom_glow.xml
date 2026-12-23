@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- iOS-inspired deep indigo/blue ambient glow rising from the bottom on the dark loading screen -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <gradient
+        android:centerX="0.5"
+        android:centerY="1.05"
+        android:endColor="#00000000"
+        android:centerColor="#4416347A"
+        android:startColor="#992348A8"
+        android:gradientRadius="95%p"
+        android:type="radial" />
+</shape>
