@@ -1,0 +1,67 @@
+name: Bug Report / 问题反馈
+description: Report a crash, proxy issue, or unexpected behavior in Gemini Direct / 反馈闪退、代理异常或功能缺陷
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈！提交前请先确认不要在日志或截图中泄露你的代理订阅链接、节点密码或个人 Google 账号信息。
+        Thanks for reporting! Please make sure not to expose private proxy subscription URLs, credentials, or personal account info.
+
+  - type: input
+    id: version
+    attributes:
+      label: App Version / 应用版本
+      description: Found in Settings → About / 可在「设置 → 关于」查看
+      placeholder: "e.g. v6.1"
+    validations:
+      required: true
+
+  - type: input
+    id: device
+    attributes:
+      label: Device & OS / 机型与系统版本
+      placeholder: "e.g. Huawei Mate 60 Pro (HarmonyOS 4.2) / Xiaomi 14 (HyperOS 2, Android 15)"
+    validations:
+      required: true
+
+  - type: input
+    id: webview
+    attributes:
+      label: WebView Implementation / WebView 内核
+      placeholder: "e.g. Android System WebView 134 / Thorium WebView"
+    validations:
+      required: false
+
+  - type: dropdown
+    id: proxy_mode
+    attributes:
+      label: Proxy Mode / 代理模式
+      options:
+        - Embedded Mihomo Core (Auto) / 内置核心（自动优选）
+        - Embedded Mihomo Core (Manual Node) / 内置核心（手动锁定节点）
+        - External Clash Meta / VPN / 外部 Clash 或系统 VPN
+        - Direct Network / 直连网络
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened? / 问题描述与复现步骤
+      description: Describe the issue and steps to reproduce / 请简述现象与复现步骤
+      placeholder: |
+        1. Open ...
+        2. Tap ...
+        3. Expected ... but saw ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Screenshots or Redacted Logs / 截图或脱敏日志（可选）
+      description: Please redact any subscription URLs or tokens / 请注意隐去订阅链接与节点信息
+    validations:
+      required: false

@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 📖 MCP Setup Guide / 手机连接电脑 MCP 教程
+    url: https://github.com/tao1256/Gemini-Direct-Android/blob/main/docs/MCP_GUIDE.md
+    about: Step-by-step guide to control your PC from mobile Gemini via MCP / 零基础手机远程操控电脑教程
+  - name: 📥 Latest Releases / 下载最新版本
+    url: https://github.com/tao1256/Gemini-Direct-Android/releases/latest
+    about: Download the latest signed APK & verify SHA-256 / 下载最新官方签名 APK 与校验码
