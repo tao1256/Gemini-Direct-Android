@@ -671,15 +671,37 @@ class MainActivity : Activity() {
     }
 
     /** Extracts Quick-Ask overlay / widget / RemoteInput prompt and refreshes the notification banner. */
+    private var lastQuickAskFingerprint: String? = null
+    private var lastQuickAskConsumedAtMs: Long = 0L
+
     @Suppress("DEPRECATION")
     private fun consumeQuickAskIntent(intent: Intent?, prewarmPageUsable: Boolean = false): Boolean {
         val target = intent ?: return false
         if (target.action != LocalNotifier.ACTION_QUICK_ASK) return false
+        // Never replay a saved ACTION_QUICK_ASK base intent when Android relaunches the task from Recents!
+        if ((target.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) {
+            Log.i(TAG, "Ignored ACTION_QUICK_ASK replayed from Recents history")
+            target.action = null
+            target.removeExtra(LocalNotifier.EXTRA_INTERNAL_TOKEN)
+            target.removeExtra(LocalNotifier.EXTRA_SUBMIT_ID)
+            target.removeExtra(LocalNotifier.EXTRA_DIRECT_PROMPT)
+            return false
+        }
         val token = target.getStringExtra(LocalNotifier.EXTRA_INTERNAL_TOKEN)
         target.removeExtra(LocalNotifier.EXTRA_INTERNAL_TOKEN)
         if (token.isNullOrBlank() || token != getOrCreateInternalIntentToken()) {
             Log.w(TAG, "Rejected unauthenticated ACTION_QUICK_ASK intent")
             target.action = null
+            return false
+        }
+        val submitId = target.getStringExtra(LocalNotifier.EXTRA_SUBMIT_ID)?.trim().orEmpty()
+        target.removeExtra(LocalNotifier.EXTRA_SUBMIT_ID)
+        if (submitId.isNotEmpty() && submitId == getLastConsumedQuickAskId()) {
+            Log.i(TAG, "Ignored already-consumed ACTION_QUICK_ASK submitId=$submitId")
+            target.action = null
+            target.data = null
+            target.clipData = null
+            target.removeExtra(LocalNotifier.EXTRA_DIRECT_PROMPT)
             return false
         }
         val remoteReply = RemoteInput.getResultsFromIntent(target)
@@ -725,6 +747,20 @@ class MainActivity : Activity() {
         target.removeExtra(LocalNotifier.EXTRA_WIDGET_ACTION)
         target.removeExtra(LocalNotifier.EXTRA_PREUPLOADED_COUNT)
         target.removeExtra(LocalNotifier.EXTRA_FALLBACK_ALL_ATTACH_URIS)
+
+        // Persist consumed submitId (survives process death / Recents replay) + short-window content dedup.
+        if (submitId.isNotEmpty()) {
+            setLastConsumedQuickAskId(submitId)
+        }
+        val nowMs = SystemClock.elapsedRealtime()
+        val fp = "$reply|$mountMcp|$autoSend|${widgetAction.orEmpty()}|${attachUris.joinToString(",")}|$preuploadedCount"
+        if (fp == lastQuickAskFingerprint && nowMs - lastQuickAskConsumedAtMs < 3_000L) {
+            Log.i(TAG, "Suppressed duplicate ACTION_QUICK_ASK within 3s window")
+            return false
+        }
+        lastQuickAskFingerprint = fp
+        lastQuickAskConsumedAtMs = nowMs
+
         val hasAnyAttach = attachUris.isNotEmpty() || preuploadedCount > 0
         if (reply.isNotEmpty() || mountMcp || autoFocus || widgetAction != null || hasAnyAttach) {
             share.cancelOverlayStaging()

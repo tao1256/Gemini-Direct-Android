@@ -19,8 +19,8 @@ android {
         applicationId "com.tao.gemini"
         minSdk 21
         targetSdk 34
-        versionCode 611
-        versionName "6.1.1"
+        versionCode 612
+        versionName "6.1.2"
         // AGP 8+ disables BuildConfig generation by default. We need it for
         // BuildConfig.APPLICATION_ID in Hooker.kt and BuildConfig.EXPERIMENTAL in
         // the app code.

@@ -2,6 +2,10 @@
 
 All notable changes to **Gemini Direct for Android** are documented in this file.
 
+## [v6.1.2] - 2026-12-24
+### Fixed
+- 根治偶发同一条提问被重复发送两次（生成两条相似新对话）的三重根因：小组件 `submitToGemini()` 增加防重入硬锁、拦截 Android 多任务 `FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY` 历史重放并持久化 `EXTRA_SUBMIT_ID` 跨进程去重、补齐 3 秒同内容防抖与 JS `sendClicked` 单次点击锁。
+
 ## [v6.1.1] - 2026-12-24
 ### Changed & Security
 - 移除旧版「自动联动 Clash Meta」设置开关、`ClashTaskGuardService` 与高敏感 **`SYSTEM_ALERT_WINDOW`（悬浮窗）权限**，权限清单更极简安全；保留底层轻量 `isVpnActive()` 系统 VPN 检测，手动开启外部 VPN 时内置核心自动礼让不冲突。

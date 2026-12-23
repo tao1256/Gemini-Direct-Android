@@ -36,7 +36,7 @@
   <img src="https://img.shields.io/github/actions/workflow/status/tao1256/Gemini-Direct-Android/build-apk.yml?label=CI&logo=github" alt="CI Status">
 </p>
 
-**[📥 下载最新版 APK (v6.1.1)](https://github.com/tao1256/Gemini-Direct-Android/releases/latest)** · **[✨ 核心亮点](#-核心功能)** · **[⚡ 3 步上手](#-3-步快速上手)** · **[💻 手机连电脑 MCP](docs/MCP_GUIDE.md)** · **[🛡️ 安全红线](#-安全与隐私红线)** · **[📋 更新日志](CHANGELOG.md)**
+**[📥 下载最新版 APK (v6.1.2)](https://github.com/tao1256/Gemini-Direct-Android/releases/latest)** · **[✨ 核心亮点](#-核心功能)** · **[⚡ 3 步上手](#-3-步快速上手)** · **[💻 手机连电脑 MCP](docs/MCP_GUIDE.md)** · **[🛡️ 安全红线](#-安全与隐私红线)** · **[📋 更新日志](CHANGELOG.md)**
 
 </div>
 
@@ -81,7 +81,7 @@ flowchart LR
 
 ## ⚔️ 对比传统方案
 
-| 体验维度 | **Gemini Direct v6.1.1** | 普通网页套壳 | 常驻 Clash / 全局 VPN |
+| 体验维度 | **Gemini Direct v6.1.2** | 普通网页套壳 | 常驻 Clash / 全局 VPN |
 | :--- | :--- | :--- | :--- |
 | **需要手动开关代理吗** | **不需要**（一次配好，点击即用） | 每次手开 | 每次手开或常驻费电 |
 | **账号封号风险** | **极低**（直连官方原版，无中转/无魔改） | 视实现 | 官方原版 |
@@ -99,7 +99,7 @@ flowchart LR
 ## ⚡ 3 步快速上手
 
 ### 第 1 步 · 下载安装
-前往 [Releases 最新版](https://github.com/tao1256/Gemini-Direct-Android/releases/latest) 下载 `Gemini-v6.1.1.apk` 直接安装（支持 Android 5.0+，主流 ARM64 机型自动启用内置核心）。
+前往 [Releases 最新版](https://github.com/tao1256/Gemini-Direct-Android/releases/latest) 下载 `Gemini-v6.1.2.apk` 直接安装（支持 Android 5.0+，主流 ARM64 机型自动启用内置核心）。
 
 ### 第 2 步 · 一次性导入代理订阅（以后彻底告别手开代理）
 1. 长按桌面 Gemini 图标 → 点 **「Gemini 设置」**（长按快捷菜单极简，仅保留 **发起新对话** 和 **Gemini 设置**）；

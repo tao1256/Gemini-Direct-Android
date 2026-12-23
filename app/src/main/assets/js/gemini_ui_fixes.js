@@ -221,10 +221,11 @@
       var initMs = requireAttachmentReady ? 650 : 180;
       var sawAttachment = false;
       var missingAfterSeenAt = 0;
+      var sendClicked = false;
 
       function trySend() {
-        // Abort cleanly if a newer quick-ask started or user navigated to another chat
-        if (myRunToken !== prefillRunToken || (location.pathname || '') !== startPath) return;
+        // Abort cleanly if already sent, a newer quick-ask started, or user navigated to another chat
+        if (sendClicked || myRunToken !== prefillRunToken || (location.pathname || '') !== startPath) return;
         var elapsed = Date.now() - startedAt;
 
         if (requireAttachmentReady) {
@@ -255,6 +256,7 @@
         // Only clicks when Send button is actually enabled (Gemini disables it while large files finalize)
         var btn = findComposerSendButton();
         if (btn) {
+          sendClicked = true;
           try { btn.click(); } catch (e) {}
           setTimeout(function () {
             if (isAborted()) return;

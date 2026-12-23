@@ -57,6 +57,7 @@ internal object LocalNotifier {
     const val EXTRA_PREUPLOADED_COUNT = "extra_preuploaded_count"
     const val EXTRA_FALLBACK_ALL_ATTACH_URIS = "extra_fallback_all_attach_uris"
     const val EXTRA_INTERNAL_TOKEN = "extra_internal_token"
+    const val EXTRA_SUBMIT_ID = "extra_submit_id"
     const val WIDGET_ACTION_ATTACH = "attach"
     const val WIDGET_ACTION_VOICE = "voice"
 

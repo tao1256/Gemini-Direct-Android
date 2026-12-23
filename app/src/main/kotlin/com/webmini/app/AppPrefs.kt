@@ -243,3 +243,12 @@ internal fun Context.getOrCreateInternalIntentToken(): String {
     appPrefs.edit().putString(PREF_INTERNAL_INTENT_TOKEN, created).apply()
     return created
 }
+
+private const val PREF_LAST_CONSUMED_QUICK_ASK_ID = "last_consumed_quick_ask_submit_id"
+
+internal fun Context.getLastConsumedQuickAskId(): String =
+    appPrefs.getString(PREF_LAST_CONSUMED_QUICK_ASK_ID, "").orEmpty()
+
+internal fun Context.setLastConsumedQuickAskId(submitId: String) {
+    appPrefs.edit().putString(PREF_LAST_CONSUMED_QUICK_ASK_ID, submitId).commit()
+}

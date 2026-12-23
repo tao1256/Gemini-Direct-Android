@@ -215,6 +215,7 @@ class QuickAskOverlayActivity : Activity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        submittedToMain = false
         mountMcp = intent.getBooleanExtra(LocalNotifier.EXTRA_MOUNT_MCP, false)
         val openAttachMenuNow = intent.getBooleanExtra(LocalNotifier.EXTRA_OPEN_ATTACH, false)
         renderMcpState()
@@ -781,9 +782,14 @@ class QuickAskOverlayActivity : Activity() {
     }
 
     private fun submitToGemini() {
-        submittedToMain = true
+        // Hard single-shot guard: prevents double-tap or IME sending both IME_ACTION_SEND & KEYCODE_ENTER
+        // from dispatching two back-to-back ACTION_QUICK_ASK intents and creating duplicate Gemini chats!
+        if (submittedToMain || isFinishing || isDestroyed) return
         val text = input.text?.toString()?.trim().orEmpty()
         val hasFiles = attachments.isNotEmpty()
+        if (text.isEmpty() && !hasFiles && !mountMcp) return
+        submittedToMain = true
+        sendBtn.isEnabled = false
         // ALWAYS reconcile with WebViewPrewarmer even when attachments is empty (e.g. user added
         // photos then deleted them all before sending text-only — guarantees zero leaked old photos!).
         val preuploadedKeys = WebViewPrewarmer.reconcileForSubmit(
@@ -792,9 +798,11 @@ class QuickAskOverlayActivity : Activity() {
         )
         val remaining = attachments.filter { it.preuploadKey !in preuploadedKeys }
         hideKeyboard()
+        val submitId = "${System.currentTimeMillis()}_${System.nanoTime()}"
         val launch = Intent(this, MainActivity::class.java).apply {
             action = LocalNotifier.ACTION_QUICK_ASK
             putExtra(LocalNotifier.EXTRA_INTERNAL_TOKEN, getOrCreateInternalIntentToken())
+            putExtra(LocalNotifier.EXTRA_SUBMIT_ID, submitId)
             putExtra(LocalNotifier.EXTRA_DIRECT_PROMPT, text)
             putExtra(LocalNotifier.EXTRA_MOUNT_MCP, mountMcp)
             putExtra(LocalNotifier.EXTRA_AUTO_FOCUS, text.isEmpty() && !hasFiles)
