@@ -9,6 +9,10 @@
 *No GMS · Zero VPN Slot · 55ms Built-in Mihomo · Zero-Latency Widget Pre-Upload · Official Unmodified `gemini.google.com`*
 
 <p>
+  <strong>简体中文</strong> | <a href="README_EN.md">English</a>
+</p>
+
+<p>
   <a href="https://github.com/tao1256/Gemini-Direct-Android/releases/latest">
     <img src="https://img.shields.io/github/v/release/tao1256/Gemini-Direct-Android?style=for-the-badge&logo=github&color=2563EB&label=Download" alt="Latest Release">
   </a>
@@ -32,7 +36,7 @@
   <img src="https://img.shields.io/github/actions/workflow/status/tao1256/Gemini-Direct-Android/build-apk.yml?label=CI&logo=github" alt="CI Status">
 </p>
 
-**[📥 下载最新版 APK (v6.0.1)](https://github.com/tao1256/Gemini-Direct-Android/releases/latest)** · **[⚡ 3 步上手](#-3-步快速上手)** · **[💻 手机连电脑 MCP](docs/MCP_GUIDE.md)** · **[🛡️ 安全与隐私](#-安全与隐私红线)** · **[❓ 常见问题](#-常见问题-faq)**
+**[📥 下载最新版 APK (v6.1)](https://github.com/tao1256/Gemini-Direct-Android/releases/latest)** · **[⚡ 3 步上手](#-3-步快速上手)** · **[💻 手机连电脑 MCP](docs/MCP_GUIDE.md)** · **[🛡️ 安全与隐私](#-安全与隐私红线)** · **[📋 更新日志](CHANGELOG.md)** · **[❓ 常见问题](#-常见问题-faq)**
 
 </div>
 
@@ -46,11 +50,13 @@
 | 模块 | 核心亮点 |
 | :--- | :--- |
 | 🚀 **无感专属代理** | 内置官方 `mihomo` 核心 **55 ms 秒启**；基于进程级 `ProxyController`，**不占 Android VPN 槽位、状态栏无 VPN 图标、不影响手机其他 App**；支持 **HTTPS 订阅链接（Clash / Base64 / 通用节点）** 与本地 YAML 一次导入，划掉即零后台耗电。 |
+| 🎛️ **节点切换 / 测速与 7 天自动更新 (v6.1)** | 设置页内置 **「节点与测速」** 弹窗：一键并发探测全部节点延迟，自由在 **「⚡ 自动优选」** 与 **「手动锁定节点」** 间切换并自动记忆；支持 **每 7 天后台静默更新订阅**（失败自动保留旧配置）。 |
 | ⚡ **小组件 0 延迟对话** | **使用小组件可 0 延迟与 Gemini 对话**：点开桌面小组件打字或选图时，后台已静默拉起内核、预热页面并加载就绪，点发送瞬间接管直发；中途退出 10 秒自动销毁释放，零偷电。 |
 | 🖼️ **后台预上传 + 即时撤回** | 小组件选图/拍照后，在你打字期间**后台静默高清压缩并预先上传进 Gemini 输入框**；点击缩略图预览/裁剪涂鸦或点 `×` 删除，**立刻中止上传并自动撤回旧图**，绝不误发未编辑原图。 |
+| 📤 **系统多图 / 多文件分享 (v6.1)** | 原生支持安卓 `ACTION_SEND_MULTIPLE`：在相册或文件管理器一次多选最多 **10 个**图片/视频/文档分享至 **「发给 Gemini」**，自动走高清智能压缩并批量注入输入框。 |
 | 🎬 **全媒体极速智能压缩** | **图片**：`>450 KB` 智能高清压缩（2560px / 长截图短边保护 / 32-bit 零色带，提速 ~10×）；<br>**视频**：`>12 MB` 基于 Jetpack Media3 硬件转码，**长短视频一律保持 1080p 锐利画质**（HEVC/H.264 + HDR 转 SDR），体积缩小 80%–90%+；<br>**Office**：`>3 MB` 的 `.pptx`/`.docx`/`.xlsx` 仅压缩内嵌大图（2560px / 88%），**100% 不动文字、公式、图表与排版**，1–3 秒瘦身 50%–85%。 |
 | 💻 **一键唤醒 MCP 控电脑** | **可一键唤醒 MCP，网页端也可以操控电脑**：设置里填入你的 MCP 连接器名称（如 `我的电脑` / `助手`），点输入框或小组件 💻 图标一键挂载 `@名称`，附保姆级 [MCP 连接教程](docs/MCP_GUIDE.md)。 |
-| 🔄 **应用内免代理更新** | 设置页点 **「检查更新 → 更新」**，全程自动走内置代理直连 GitHub 下载，**强校验 SHA-256 + 应用签名证书一致**后自动调起系统安装器覆盖升级，完整保留登录态与配置。 |
+| 🔄 **应用内免代理更新与通知进度 (v6.1)** | 设置页点 **「检查更新 → 更新」**，全程自动走内置代理直连 GitHub 下载，**系统通知栏实时显示进度条并支持直接取消**，**强校验 SHA-256 + 应用签名证书一致**后自动调起系统安装器覆盖升级，完整保留登录态与配置。 |
 
 ---
 
@@ -70,7 +76,7 @@ flowchart LR
 
 ## ⚔️ 对比传统方案
 
-| 体验维度 | **Gemini Direct v6.0.1** | 普通网页套壳 | 常驻 Clash / 全局 VPN |
+| 体验维度 | **Gemini Direct v6.1** | 普通网页套壳 | 常驻 Clash / 全局 VPN |
 | :--- | :--- | :--- | :--- |
 | **谷歌框架（GMS）** | **不需要**（华为/国产机直装） | 不需要 | 官方 App 强依赖 GMS |
 | **Google 会员要求** | **不需要**（免费直登，会员更强） | 不需要 | 不需要 |
@@ -88,7 +94,7 @@ flowchart LR
 ## ⚡ 3 步快速上手
 
 ### 第 1 步 · 下载安装
-前往 [Releases 最新版](https://github.com/tao1256/Gemini-Direct-Android/releases/latest) 下载 `Gemini-v6.0.1.apk` 直接安装（支持 Android 5.0+，主流 ARM64 机型自动启用内置核心）。
+前往 [Releases 最新版](https://github.com/tao1256/Gemini-Direct-Android/releases/latest) 下载 `Gemini-v6.1.apk` 直接安装（支持 Android 5.0+，主流 ARM64 机型自动启用内置核心）。
 
 ### 第 2 步 · 一次性导入代理订阅（以后彻底免手开代理）
 1. 长按桌面 Gemini 图标 → 点 **「Gemini 设置」**（长按菜单极简，仅保留 **发起新对话** 和 **Gemini 设置**）；

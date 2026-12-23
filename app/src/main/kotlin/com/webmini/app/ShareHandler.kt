@@ -50,6 +50,10 @@ class ShareHandler(private val activity: MainActivity) {
     /** A shared file is waiting for the page to finish loading. */
     @Volatile var pendingAutoAttach = false
 
+    /** A multi-file external share batch is waiting for the page to finish loading. */
+    @Volatile var pendingMultiShareAutoAttach = false
+    @Volatile var pendingMultiShareCount = 0
+
     /** Shared text is waiting for the page to finish loading. */
     @Volatile var pendingAutoFocusText = false
 
@@ -79,6 +83,8 @@ class ShareHandler(private val activity: MainActivity) {
         pendingOverlayLocalFiles = emptyList()
         pendingShareReceivedAt = 0L
         pendingAutoAttach = false
+        pendingMultiShareAutoAttach = false
+        pendingMultiShareCount = 0
         pendingAutoFocusText = false
         pendingFileB64 = null
         pendingFileName = null
@@ -90,27 +96,58 @@ class ShareHandler(private val activity: MainActivity) {
         stageOverlayToken.incrementAndGet()
     }
 
-    /** Handles an incoming ACTION_SEND or ACTION_PROCESS_TEXT intent. */
+    /** Handles an incoming ACTION_SEND, ACTION_SEND_MULTIPLE, or ACTION_PROCESS_TEXT intent. */
+    @Suppress("DEPRECATION")
     fun handleShareIntent(intent: Intent?) {
         val action = intent?.action ?: return
         // A launcher tap (ACTION_MAIN) is not a share. Arming the focus-guard bypass for it
         // would let the keyboard open by itself in an existing chat.
-        if (action != Intent.ACTION_SEND && action != Intent.ACTION_PROCESS_TEXT) return
+        if (action != Intent.ACTION_SEND &&
+            action != Intent.ACTION_SEND_MULTIPLE &&
+            action != Intent.ACTION_PROCESS_TEXT
+        ) {
+            return
+        }
         Log.i(TAG, "handleShareIntent: action=$action, type=${intent.type}")
         markShareActive()
 
         var text: String? = null
         var fileUri: Uri? = null
+        var fileUris: List<Uri>? = null
         var fileMime: String? = null
         when (action) {
             Intent.ACTION_SEND -> {
+                // Clear any stale multi-share batch state so a single-file share never mixes attachments.
+                pendingShareFileUris = null
+                pendingMultiShareAutoAttach = false
+                pendingMultiShareCount = 0
+                pendingOverlayLocalFiles = emptyList()
                 val type = intent.type
                 val extraText = intent.getStringExtra(Intent.EXTRA_TEXT)
                 if (type != null && type.startsWith("text/") && extraText != null) {
                     text = extraText
                 } else {
-                    fileUri = intent.streamUri()
+                    fileUri = intent.streamUri() ?: intent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
                     fileMime = type ?: "*/*"
+                }
+            }
+            Intent.ACTION_SEND_MULTIPLE -> {
+                val uris = LinkedHashSet<Uri>()
+                val clip = intent.clipData
+                if (clip != null && clip.itemCount > 0) {
+                    for (i in 0 until clip.itemCount) {
+                        if (uris.size >= MAX_MULTI_SHARE_FILES) break
+                        clip.getItemAt(i)?.uri?.let(uris::add)
+                    }
+                }
+                if (uris.isEmpty()) {
+                    intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)
+                        ?.take(MAX_MULTI_SHARE_FILES)
+                        ?.let(uris::addAll)
+                }
+                if (uris.isNotEmpty()) {
+                    fileUris = uris.toList()
+                    fileMime = intent.type ?: "*/*"
                 }
             }
             Intent.ACTION_PROCESS_TEXT ->
@@ -119,6 +156,7 @@ class ShareHandler(private val activity: MainActivity) {
 
         when {
             text != null -> handleSharedText(text)
+            !fileUris.isNullOrEmpty() -> handleSharedFiles(fileUris, fileMime)
             fileUri != null -> handleSharedFile(fileUri, fileMime)
         }
     }
@@ -254,6 +292,117 @@ class ShareHandler(private val activity: MainActivity) {
             // Manual attach, as in the original Webmini: the file waits for the "+" flow.
             // Gemini's page has no file input to fill (see SHARE_AUTO_ATTACH in SiteConfig).
             activity.longToast("Tap + then Files to attach: $name")
+        }
+    }
+
+    /**
+     * Handles an external `ACTION_SEND_MULTIPLE` share (up to [MAX_MULTI_SHARE_FILES] items).
+     * Strictly enforces P0-1 (`allowInternalFileProvider = false`, 250 MB per-file copy cap),
+     * runs image/video/Office compression on each item, and injects the whole batch into
+     * Gemini's composer via `window.__geminiPrefillPrompt` (with FileChooser fallback).
+     */
+    private fun handleSharedFiles(fileUris: List<Uri>, fallbackMime: String?) {
+        val capped = fileUris.take(MAX_MULTI_SHARE_FILES)
+        Log.i(TAG, "handleSharedFiles: count=${capped.size} ($fallbackMime)")
+        val myStageToken = stageOverlayToken.incrementAndGet()
+        val tokenRef = stageOverlayToken
+        thread(name = "share-multi-file-copy", isDaemon = true) {
+            val stagedUris = mutableListOf<Uri>()
+            val localItems = mutableListOf<Triple<File, String, String>>()
+            for (uri in capped) {
+                if (myStageToken != tokenRef.get() || activity.isFinishing || activity.isDestroyed) return@thread
+                try {
+                    val resolverMime = runCatching { activity.contentResolver.getType(uri) }.getOrNull()
+                    val initialHint = resolverMime ?: fallbackMime ?: FileNames.DEFAULT_MIME
+                    val copy = copyToCache(uri, initialHint, allowInternalFileProvider = false)
+                    if (copy != null && copy.length() > 0L) {
+                        val resolvedMime = if ('/' in initialHint && initialHint != "*/*" && initialHint != "image/*" && initialHint != FileNames.DEFAULT_MIME) {
+                            initialHint
+                        } else {
+                            FileNames.mimeForName(copy.name) ?: initialHint
+                        }
+                        val optimizedImg = ImageCompressor.compressFileIfNeeded(activity, copy, copy.name, resolvedMime)
+                        val optimizedVid = if (optimizedImg.wasCompressed) {
+                            null
+                        } else {
+                            VideoCompressor.compressFileIfNeeded(
+                                activity,
+                                optimizedImg.file,
+                                optimizedImg.name,
+                                optimizedImg.mime,
+                            ) { myStageToken != tokenRef.get() || activity.isFinishing || activity.isDestroyed }
+                        }
+                        val optimizedOff = if (optimizedImg.wasCompressed || optimizedVid?.wasCompressed == true || myStageToken != tokenRef.get()) {
+                            null
+                        } else {
+                            OfficeCompressor.compressFileIfNeeded(
+                                activity,
+                                optimizedImg.file,
+                                optimizedImg.name,
+                                optimizedImg.mime,
+                            ) { myStageToken != tokenRef.get() || activity.isFinishing || activity.isDestroyed }
+                        }
+                        if (myStageToken != tokenRef.get() || activity.isFinishing || activity.isDestroyed) {
+                            if (optimizedVid?.wasCompressed == true) runCatching { optimizedVid.file.delete() }
+                            if (optimizedOff?.wasCompressed == true) runCatching { optimizedOff.file.delete() }
+                            return@thread
+                        }
+                        val finalFile = optimizedVid?.takeIf { it.wasCompressed }?.file
+                            ?: optimizedOff?.takeIf { it.wasCompressed }?.file
+                            ?: optimizedImg.file
+                        val finalName = optimizedVid?.takeIf { it.wasCompressed }?.name
+                            ?: optimizedOff?.takeIf { it.wasCompressed }?.name
+                            ?: optimizedImg.name
+                        val finalMime = optimizedVid?.takeIf { it.wasCompressed }?.mime
+                            ?: optimizedOff?.takeIf { it.wasCompressed }?.mime
+                            ?: optimizedImg.mime
+                        if ((optimizedVid?.wasCompressed == true || optimizedOff?.wasCompressed == true) && copy != finalFile) {
+                            runCatching { copy.delete() }
+                        }
+                        stagedUris.add(FileProvider.getUriForFile(activity, "${activity.packageName}.fileprovider", finalFile))
+                        localItems.add(Triple(finalFile, finalName, finalMime))
+                    }
+                } catch (t: Throwable) {
+                    Log.w(TAG, "handleSharedFiles item failed: $uri", t)
+                }
+            }
+            if (myStageToken != tokenRef.get() || activity.isFinishing || activity.isDestroyed) return@thread
+            activity.runOnUiThread {
+                if (myStageToken != tokenRef.get() || activity.isFinishing || activity.isDestroyed) return@runOnUiThread
+                if (stagedUris.isEmpty()) {
+                    activity.longToast("无法读取分享的文件")
+                    return@runOnUiThread
+                }
+                pendingShareFileUris = stagedUris.toTypedArray()
+                pendingShareFileUri = stagedUris.first()
+                pendingOverlayLocalFiles = localItems
+                pendingShareReceivedAt = SystemClock.elapsedRealtime()
+                pendingMultiShareCount = stagedUris.size
+                if (activity.initialLoadComplete && activity.webViewOrNull != null) {
+                    waitForComposerReady(25_000, ::dispatchMultiShareBatch)
+                } else {
+                    pendingMultiShareAutoAttach = true
+                }
+            }
+        }
+    }
+
+    private fun dispatchMultiShareBatch() {
+        val count = pendingMultiShareCount.coerceAtLeast(pendingShareFileUris?.size ?: 0)
+        pendingMultiShareCount = 0
+        if (activity.isFinishing || activity.isDestroyed) return
+        val webView = activity.webViewOrNull ?: return
+        pumpOverlayFilesToWebView { pumped ->
+            if (activity.isFinishing || activity.isDestroyed) return@pumpOverlayFilesToWebView
+            val targetView = activity.webViewOrNull ?: return@pumpOverlayFilesToWebView
+            val jsHasPumped = if (pumped) "true" else "false"
+            targetView.evaluateJavascript(
+                "try{window.__geminiPrefillPrompt&&window.__geminiPrefillPrompt(\"\",false,true,false,true,$jsHasPumped,0)}catch(e){}",
+                null,
+            )
+            if (count > 0) {
+                activity.longToast("已附加 $count 个分享文件")
+            }
         }
     }
 
@@ -438,7 +587,7 @@ class ShareHandler(private val activity: MainActivity) {
             Log.w(TAG, "Rejected non-content share URI scheme: ${uri.scheme}")
             return null
         }
-        val authority = uri.authority ?: return null
+        val authority = uri.authority?.substringAfterLast('@')?.trim()?.takeIf { it.isNotEmpty() } ?: return null
         val isOwnFileProvider = authority.equals("${activity.packageName}.fileprovider", ignoreCase = true)
         val isOwnUidProvider = isOwnFileProvider ||
             runCatching { activity.packageManager.resolveContentProvider(authority, 0) }
@@ -558,6 +707,10 @@ class ShareHandler(private val activity: MainActivity) {
      * begins, so a second call does nothing and a file cannot be attached twice.
      */
     fun kickPendingSharePipelines() {
+        if (pendingMultiShareAutoAttach) {
+            pendingMultiShareAutoAttach = false
+            waitForComposerReady(25_000, ::dispatchMultiShareBatch)
+        }
         if (pendingAutoAttach) {
             pendingAutoAttach = false
             // Without a base64 payload (file too large) only the manual "+ → Files" path remains.
@@ -764,6 +917,7 @@ class ShareHandler(private val activity: MainActivity) {
         private const val MAX_INJECT_BYTES = 50L * 1024 * 1024
         private const val MAX_OVERLAY_INJECT_BYTES = 20L * 1024 * 1024
         private const val MAX_SHARE_COPY_BYTES = 250L * 1024 * 1024
+        private const val MAX_MULTI_SHARE_FILES = 10
         private const val FILE_CHUNK_CHARS = 196_608
         private const val COMPOSER_POLL_MS = 700L
 

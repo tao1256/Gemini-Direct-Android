@@ -7,6 +7,7 @@ import android.content.pm.Signature
 import android.os.Build
 import android.util.Log
 import com.webmini.app.EmbeddedProxyManager
+import com.webmini.app.LocalNotifier
 import com.webmini.app.SiteConfig
 import org.json.JSONArray
 import org.json.JSONObject
@@ -41,6 +42,7 @@ object UpdateChecker {
     private const val UPDATE_CACHE_DIR = "update_apks"
     private val downloading = AtomicBoolean(false)
     private val cancelled = AtomicBoolean(false)
+    private val notifLock = Any()
 
     @Volatile
     private var activeConnection: HttpURLConnection? = null
@@ -79,9 +81,14 @@ object UpdateChecker {
         return apk?.takeIf { it.isFile && it.length() > 100_000L }
     }
 
-    fun cancelDownload() {
+    fun cancelDownload(context: Context? = null) {
+        synchronized(notifLock) {
+            if (downloading.get()) {
+                cancelled.set(true)
+            }
+            context?.let { LocalNotifier.cancelUpdateDownloadNotification(it.applicationContext) }
+        }
         if (!downloading.get()) return
-        cancelled.set(true)
         currentStatusText = "正在取消下载…"
         downloadListener?.onStatusChanged(currentStatusText)
         val conn = activeConnection
@@ -89,6 +96,14 @@ object UpdateChecker {
         thread(name = "update-apk-cancel", isDaemon = true) {
             runCatching { conn?.disconnect() }
             runCatching { worker?.interrupt() }
+        }
+    }
+
+    private fun postProgressNotificationIfActive(appCtx: Context, versionLabel: String, percent: Int, statusText: String) {
+        synchronized(notifLock) {
+            if (!cancelled.get() && downloading.get()) {
+                LocalNotifier.showUpdateDownloadProgress(appCtx, versionLabel, percent, statusText)
+            }
         }
     }
 
@@ -162,8 +177,11 @@ object UpdateChecker {
         EmbeddedProxyManager.cancelIdleStop()
 
         val appCtx = context.applicationContext
+        postProgressNotificationIfActive(appCtx, versionLabel, 0, currentStatusText)
         val worker = thread(name = "update-apk-download", isDaemon = true) {
             var tmpFile: File? = null
+            var lastNotifTimeMs = 0L
+            var lastNotifPct = -1
             try {
                 val dir = File(appCtx.cacheDir, UPDATE_CACHE_DIR).apply { if (!exists()) mkdirs() }
                 val safeVer = versionLabel.replace(Regex("[^A-Za-z0-9._-]"), "_").take(24).ifEmpty { "latest" }
@@ -186,28 +204,37 @@ object UpdateChecker {
                         if (attemptIdx == 1 && proxy != Proxy.NO_PROXY) {
                             currentStatusText = "内置代理连接波动，正在自动重试 v$versionLabel…"
                             downloadListener?.onStatusChanged(currentStatusText)
+                            postProgressNotificationIfActive(appCtx, versionLabel, 0, currentStatusText)
                         } else if (attemptIdx > 0 && proxy == Proxy.NO_PROXY) {
                             currentStatusText = "正在尝试直连下载 v$versionLabel…"
                             downloadListener?.onStatusChanged(currentStatusText)
+                            postProgressNotificationIfActive(appCtx, versionLabel, 0, currentStatusText)
                         }
                         downloadStreamed(asset.downloadUrl, proxy, tmpFile) { pct ->
                             if (!cancelled.get()) {
                                 val via = if (proxy != Proxy.NO_PROXY) "内置代理" else "直连"
                                 currentStatusText = "正在通过${via}下载 v$versionLabel（$pct%）…"
                                 downloadListener?.onStatusChanged(currentStatusText)
+                                val nowMs = android.os.SystemClock.elapsedRealtime()
+                                if (pct >= 100 || lastNotifPct < 0 || pct - lastNotifPct >= 2 || nowMs - lastNotifTimeMs >= 500L) {
+                                    lastNotifPct = pct
+                                    lastNotifTimeMs = nowMs
+                                    postProgressNotificationIfActive(appCtx, versionLabel, pct, currentStatusText)
+                                }
                             }
                         }
                         if (cancelled.get()) break
 
                         currentStatusText = "正在校验 v$versionLabel 完整性与签名…"
                         downloadListener?.onStatusChanged(currentStatusText)
+                        postProgressNotificationIfActive(appCtx, versionLabel, 100, currentStatusText)
 
                         val expectedHash = asset.expectedSha256
                         if (!expectedHash.isNullOrBlank()) {
                             val actualHash = sha256Of(tmpFile)
                             if (!actualHash.equals(expectedHash, ignoreCase = true)) {
                                 runCatching { tmpFile.delete() }
-                                finishDownload(null, "安装包 SHA-256 校验失败，已中止安装", false)
+                                finishDownload(appCtx, null, "安装包 SHA-256 校验失败，已中止安装", false)
                                 return@thread
                             }
                         }
@@ -215,7 +242,7 @@ object UpdateChecker {
                         val sigErr = verifyApkPackageAndSignature(appCtx, tmpFile)
                         if (sigErr != null) {
                             runCatching { tmpFile.delete() }
-                            finishDownload(null, sigErr, false)
+                            finishDownload(appCtx, null, sigErr, false)
                             return@thread
                         }
 
@@ -224,7 +251,7 @@ object UpdateChecker {
                             tmpFile.copyTo(targetFile, overwrite = true)
                             tmpFile.delete()
                         }
-                        finishDownload(targetFile, null, false)
+                        finishDownload(appCtx, targetFile, null, false)
                         return@thread
                     } catch (t: Throwable) {
                         runCatching { tmpFile.delete() }
@@ -235,9 +262,9 @@ object UpdateChecker {
                 }
                 if (cancelled.get()) {
                     runCatching { tmpFile?.delete() }
-                    finishDownload(null, null, true)
+                    finishDownload(appCtx, null, null, true)
                 } else {
-                    finishDownload(null, lastErr, false)
+                    finishDownload(appCtx, null, lastErr, false)
                 }
             } finally {
                 activeConnection = null
@@ -253,18 +280,32 @@ object UpdateChecker {
         downloadThread = worker
     }
 
-    private fun finishDownload(apkFile: File?, errorMessage: String?, wasCancelled: Boolean) {
+    private fun finishDownload(appCtx: Context, apkFile: File?, errorMessage: String?, wasCancelled: Boolean) {
         currentStatusText = when {
             wasCancelled -> "已取消下载"
             apkFile != null -> "v$currentVersionLabel 下载完成，正在调起系统安装器…"
             else -> "下载失败：${errorMessage ?: "请检查网络或切换节点后重试"}"
         }
+        synchronized(notifLock) {
+            if (wasCancelled || apkFile == null) {
+                LocalNotifier.cancelUpdateDownloadNotification(appCtx)
+            }
+        }
         val listener = downloadListener
         if (listener != null) {
+            if (apkFile != null) {
+                synchronized(notifLock) { LocalNotifier.cancelUpdateDownloadNotification(appCtx) }
+            }
             listener.onFinished(apkFile, errorMessage, wasCancelled)
-        } else if (apkFile != null) {
-            // User left Settings while downloading; keep APK ready for instant install on return.
+        } else if (apkFile != null && !wasCancelled) {
+            // User left Settings while downloading; keep APK ready for instant install on return
+            // and show a tap-to-install completion notification.
             pendingCompletedApk = apkFile
+            synchronized(notifLock) {
+                if (!cancelled.get()) {
+                    LocalNotifier.showUpdateDownloadComplete(appCtx, currentVersionLabel)
+                }
+            }
         }
     }
 

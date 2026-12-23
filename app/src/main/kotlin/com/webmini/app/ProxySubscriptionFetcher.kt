@@ -13,6 +13,7 @@ import java.net.URI
 import java.net.URL
 import java.net.URLDecoder
 import java.util.LinkedHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SSLSocketFactory
 
@@ -40,8 +41,54 @@ internal object ProxySubscriptionFetcher {
     private const val CONNECT_TIMEOUT_MS = 12_000
     private const val READ_TIMEOUT_MS = 20_000
     private const val SUB_USER_AGENT = "clash-verge/v2.0.0"
+    private const val AUTO_REFRESH_INTERVAL_MS = 7L * 24L * 60L * 60L * 1000L
+    private const val AUTO_REFRESH_COOLDOWN_MS = 6L * 60L * 60L * 1000L
+    private val autoRefreshInFlight = AtomicBoolean(false)
 
     private val YAML_CTRL_REGEX = Regex("""[\r\n\t\u0000-\u001F\u007F\u0085\u2028\u2029]""")
+
+    /**
+     * Silently refreshes the saved HTTPS subscription on a low-priority daemon thread when:
+     * - embedded proxy is enabled,
+     * - 7-day auto-refresh is enabled,
+     * - an HTTPS subscription URL is saved,
+     * - >= 7 days have elapsed since the last successful import, and
+     * - >= 6 hours have elapsed since the last attempt (prevents tight retry loops offline).
+     * Never blocks cold start; on failure, preserves the existing compiled template intact.
+     */
+    fun maybeAutoRefreshSubscription(context: Context) {
+        val appCtx = context.applicationContext
+        if (!appCtx.isEmbeddedProxyEnabled()) return
+        if (!appCtx.isEmbeddedProxyAutoUpdateSubEnabled()) return
+        val savedUrl = appCtx.getEmbeddedProxySubUrl()
+        if (!savedUrl.startsWith("https://", ignoreCase = true)) return
+
+        val now = System.currentTimeMillis()
+        val lastSuccess = appCtx.getEmbeddedProxyLastSubUpdateMs()
+        if (lastSuccess > 0L && now >= lastSuccess && now - lastSuccess < AUTO_REFRESH_INTERVAL_MS) return
+        val lastAttempt = appCtx.getEmbeddedProxyLastSubAttemptMs()
+        if (lastAttempt > 0L && now >= lastAttempt && now - lastAttempt < AUTO_REFRESH_COOLDOWN_MS) return
+        if (!autoRefreshInFlight.compareAndSet(false, true)) return
+
+        val worker = Thread({
+            try {
+                appCtx.setEmbeddedProxyLastSubAttemptMs(System.currentTimeMillis())
+                val res = importFromUrl(appCtx, savedUrl)
+                if (res.success) {
+                    Log.i(TAG, "ProxySubscriptionFetcher: 7-day auto-refresh succeeded (${res.nodeCount} nodes)")
+                } else {
+                    Log.w(TAG, "ProxySubscriptionFetcher: 7-day auto-refresh skipped/failed (${res.errorMessage})")
+                }
+            } catch (t: Throwable) {
+                Log.w(TAG, "ProxySubscriptionFetcher: 7-day auto-refresh error: ${t.javaClass.simpleName}")
+            } finally {
+                autoRefreshInFlight.set(false)
+            }
+        }, "proxy-sub-auto-refresh")
+        worker.isDaemon = true
+        worker.priority = Thread.MIN_PRIORITY
+        worker.start()
+    }
 
     /** Downloads, validates, and compiles a subscription URL off the UI thread. */
     fun importFromUrl(context: Context, rawUrl: String): EmbeddedProxyConfig.ImportResult {
@@ -82,6 +129,7 @@ internal object ProxySubscriptionFetcher {
         val result = EmbeddedProxyConfig.compileAndSave(appCtx, yamlToCompile, hostLabel)
         if (result.success) {
             appCtx.setEmbeddedProxySubUrl(trimmed)
+            appCtx.setEmbeddedProxyLastSubUpdateMs(System.currentTimeMillis())
         }
         return result
     }

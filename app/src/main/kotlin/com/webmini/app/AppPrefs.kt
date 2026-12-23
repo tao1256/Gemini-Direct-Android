@@ -25,6 +25,10 @@ const val PREF_EMBEDDED_PROXY_ENABLED = "embedded_proxy_enabled"
 const val PREF_EMBEDDED_PROXY_NODES = "embedded_proxy_node_count"
 const val PREF_EMBEDDED_PROXY_SOURCE = "embedded_proxy_source_name"
 const val PREF_EMBEDDED_PROXY_SUB_URL = "embedded_proxy_sub_url"
+const val PREF_EMBEDDED_PROXY_MANUAL_NODE = "embedded_proxy_manual_node"
+const val PREF_EMBEDDED_PROXY_AUTO_UPDATE_SUB = "embedded_proxy_auto_update_sub"
+const val PREF_EMBEDDED_PROXY_LAST_SUB_UPDATE_MS = "embedded_proxy_last_sub_update_ms"
+const val PREF_EMBEDDED_PROXY_LAST_SUB_ATTEMPT_MS = "embedded_proxy_last_sub_attempt_ms"
 const val PREF_EMBEDDED_PROXY_PRELOAD_DONE = "embedded_proxy_preload_done"
 const val PREF_SMART_IMAGE_COMPRESS = "smart_image_compress_enabled"
 const val PREF_INTERNAL_INTENT_TOKEN = "internal_intent_token"
@@ -172,6 +176,34 @@ internal fun Context.getEmbeddedProxySubUrl(): String =
 
 internal fun Context.setEmbeddedProxySubUrl(url: String) {
     appPrefs.edit().putString(PREF_EMBEDDED_PROXY_SUB_URL, url.trim()).apply()
+}
+
+internal fun Context.getEmbeddedProxyManualNode(): String =
+    appPrefs.getString(PREF_EMBEDDED_PROXY_MANUAL_NODE, "")?.trim().orEmpty()
+
+internal fun Context.setEmbeddedProxyManualNode(nodeName: String) {
+    appPrefs.edit().putString(PREF_EMBEDDED_PROXY_MANUAL_NODE, nodeName.trim()).apply()
+}
+
+internal fun Context.isEmbeddedProxyAutoUpdateSubEnabled(): Boolean =
+    appPrefs.getBoolean(PREF_EMBEDDED_PROXY_AUTO_UPDATE_SUB, true)
+
+internal fun Context.setEmbeddedProxyAutoUpdateSubEnabled(enabled: Boolean) {
+    appPrefs.edit().putBoolean(PREF_EMBEDDED_PROXY_AUTO_UPDATE_SUB, enabled).apply()
+}
+
+internal fun Context.getEmbeddedProxyLastSubUpdateMs(): Long =
+    appPrefs.getLong(PREF_EMBEDDED_PROXY_LAST_SUB_UPDATE_MS, 0L)
+
+internal fun Context.setEmbeddedProxyLastSubUpdateMs(tsMs: Long) {
+    appPrefs.edit().putLong(PREF_EMBEDDED_PROXY_LAST_SUB_UPDATE_MS, tsMs).apply()
+}
+
+internal fun Context.getEmbeddedProxyLastSubAttemptMs(): Long =
+    appPrefs.getLong(PREF_EMBEDDED_PROXY_LAST_SUB_ATTEMPT_MS, 0L)
+
+internal fun Context.setEmbeddedProxyLastSubAttemptMs(tsMs: Long) {
+    appPrefs.edit().putLong(PREF_EMBEDDED_PROXY_LAST_SUB_ATTEMPT_MS, tsMs).apply()
 }
 
 internal fun Context.setEmbeddedProxyMeta(nodeCount: Int, sourceName: String) {

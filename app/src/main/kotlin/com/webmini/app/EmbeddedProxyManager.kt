@@ -16,6 +16,7 @@ import java.net.InetSocketAddress
 import java.net.Proxy
 import java.net.ServerSocket
 import java.net.Socket
+import java.security.SecureRandom
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -53,7 +54,25 @@ internal object EmbeddedProxyManager {
         private set
 
     @Volatile
+    var activeCtrlPort: Int = 0
+        private set
+
+    @Volatile
+    private var activeCtrlSecret: String = ""
+
+    @Volatile
     private var lastBoundPort: Int = 0
+
+    internal fun controllerEndpoint(): Pair<Int, String>? = synchronized(lock) {
+        val p = activeCtrlPort
+        val s = activeCtrlSecret
+        val proc = coreProcess
+        if (p !in 1024..65535 || s.isEmpty() || proc == null || !isProcessAlive(proc) || activePort <= 0) {
+            null
+        } else {
+            p to s
+        }
+    }
 
     @Volatile
     var isWebViewProxyApplied: Boolean = false
@@ -375,8 +394,14 @@ internal object EmbeddedProxyManager {
             lastError = "无法分配本地空闲端口"
             return 0
         }
+        val ctrlPort = allocateEphemeralLoopbackPort(excludePort = port)
+        if (ctrlPort <= 0) {
+            lastError = "无法分配控制接口端口"
+            return 0
+        }
+        val ctrlSecret = generateRandomSecretHex()
 
-        val activeCfg = EmbeddedProxyConfig.writeActiveConfigForPort(appCtx, port)
+        val activeCfg = EmbeddedProxyConfig.writeActiveConfigForPort(appCtx, port, ctrlPort, ctrlSecret)
         if (activeCfg == null) {
             lastError = "未导入内置代理配置"
             return 0
@@ -407,6 +432,8 @@ internal object EmbeddedProxyManager {
             // Setting activePort prematurely lets isWebViewProxyBoundToCurrentPort() return true when reusing
             // lastBoundPort and fire WebView loads ~60ms before Mihomo binds the port (ERR_PROXY_CONNECTION_FAILED).
             activePort = 0
+            activeCtrlPort = 0
+            activeCtrlSecret = ""
             lastBoundPort = port
             lastError = null
         }
@@ -459,9 +486,12 @@ internal object EmbeddedProxyManager {
                         return 0
                     }
                     activePort = port
+                    activeCtrlPort = ctrlPort
+                    activeCtrlSecret = ctrlSecret
                 }
                 val took = System.currentTimeMillis() - startedAt
                 Log.i(TAG, "EmbeddedProxyManager: core ready on 127.0.0.1:$port in ${took}ms")
+                EmbeddedProxyController.restoreSavedSelectionAsync(appCtx)
                 return port
             }
             try {
@@ -484,6 +514,8 @@ internal object EmbeddedProxyManager {
             proc = coreProcess
             coreProcess = null
             activePort = 0
+            activeCtrlPort = 0
+            activeCtrlSecret = ""
         }
         if (proc != null) {
             runCatching { proc.destroy() }
@@ -540,6 +572,31 @@ internal object EmbeddedProxyManager {
         } catch (_: Throwable) {
             0
         }
+    }
+
+    private fun allocateEphemeralLoopbackPort(excludePort: Int): Int {
+        for (attempt in 0 until 4) {
+            val candidate = try {
+                ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { it.localPort }
+            } catch (_: Throwable) {
+                0
+            }
+            if (candidate in 1024..65535 && candidate != excludePort) return candidate
+        }
+        return 0
+    }
+
+    private fun generateRandomSecretHex(): String {
+        val bytes = ByteArray(32)
+        SecureRandom().nextBytes(bytes)
+        val hex = CharArray(bytes.size * 2)
+        val digits = "0123456789abcdef"
+        for (i in bytes.indices) {
+            val v = bytes[i].toInt() and 0xFF
+            hex[i * 2] = digits[v ushr 4]
+            hex[i * 2 + 1] = digits[v and 0x0F]
+        }
+        return String(hex)
     }
 
     private fun isPortListening(port: Int): Boolean = try {

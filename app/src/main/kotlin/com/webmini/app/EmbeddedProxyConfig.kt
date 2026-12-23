@@ -30,6 +30,10 @@ internal object EmbeddedProxyConfig {
     private const val TEMPLATE_FILE = "runtime_template.yaml"
     private const val ACTIVE_FILE = "active.yaml"
     private const val PORT_PLACEHOLDER = "__WEBMINI_LOCAL_PORT__"
+    private const val CTRL_PORT_PLACEHOLDER = "__WEBMINI_CTRL_PORT__"
+    private const val CTRL_SECRET_PLACEHOLDER = "__WEBMINI_CTRL_SECRET__"
+    const val SELECT_GROUP = "GEMINI-SELECT"
+    const val AUTO_GROUP = "AI-PROXY"
     private const val MAX_IMPORT_BYTES = 2 * 1024 * 1024 // 2 MB cap
     private const val MAX_FALLBACK_NODES = 30
 
@@ -118,15 +122,32 @@ internal object EmbeddedProxyConfig {
         }
         appCtx.setEmbeddedProxyMeta(0, "")
         appCtx.setEmbeddedProxySubUrl("")
+        appCtx.setEmbeddedProxyManualNode("")
+        appCtx.setEmbeddedProxyLastSubUpdateMs(0L)
+        appCtx.setEmbeddedProxyLastSubAttemptMs(0L)
     }
 
-    /** Generates a per-launch `active.yaml` bound strictly to `127.0.0.1:[port]` (`0600`). */
-    fun writeActiveConfigForPort(context: Context, port: Int): File? {
+    /**
+     * Generates a per-launch `active.yaml` bound strictly to `127.0.0.1:[port]` and
+     * `external-controller: 127.0.0.1:[ctrlPort]` with random Bearer [ctrlSecret] (`0600`).
+     *
+     * Also upgrades legacy v6.0.x templates in memory (injecting `external-controller`, `secret`,
+     * and the top-level `GEMINI-SELECT` group) so existing users can switch & test nodes immediately
+     * without re-importing their subscription.
+     */
+    fun writeActiveConfigForPort(context: Context, port: Int, ctrlPort: Int, ctrlSecret: String): File? {
         val tpl = templateFile(context)
         if (!tpl.isFile) return null
         return try {
-            val content = tpl.readText(Charsets.UTF_8)
+            var content = tpl.readText(Charsets.UTF_8)
                 .replaceFirst("mixed-port: $PORT_PLACEHOLDER", "mixed-port: $port")
+            if (content.contains(CTRL_PORT_PLACEHOLDER)) {
+                content = content.replaceFirst(CTRL_PORT_PLACEHOLDER, ctrlPort.toString())
+            }
+            if (content.contains(CTRL_SECRET_PLACEHOLDER)) {
+                content = content.replaceFirst(CTRL_SECRET_PLACEHOLDER, ctrlSecret)
+            }
+            content = upgradeLegacyTemplateInMemory(content, port, ctrlPort, ctrlSecret)
             val out = activeConfigFile(context)
             writePrivateAtomic(out, content)
             out
@@ -134,6 +155,48 @@ internal object EmbeddedProxyConfig {
             Log.e(TAG, "writeActiveConfigForPort failed", t)
             null
         }
+    }
+
+    private fun upgradeLegacyTemplateInMemory(
+        rawContent: String,
+        port: Int,
+        ctrlPort: Int,
+        ctrlSecret: String,
+    ): String {
+        var content = rawContent.replace("\r\n", "\n").replace("\r", "\n")
+        if (!content.contains("external-controller:")) {
+            val ctrlHeader = "external-controller: 127.0.0.1:$ctrlPort\nsecret: '$ctrlSecret'\n"
+            content = when {
+                content.contains("allow-lan: false\n") ->
+                    content.replaceFirst("allow-lan: false\n", "allow-lan: false\n$ctrlHeader")
+                content.contains("mixed-port: $port\n") ->
+                    content.replaceFirst("mixed-port: $port\n", "mixed-port: $port\n$ctrlHeader")
+                else -> ctrlHeader + content
+            }
+        }
+        if (!content.contains("- name: $SELECT_GROUP")) {
+            val lines = content.split('\n')
+            val proxyNames = parseProxiesSection(lines).keys
+            if (proxyNames.isNotEmpty() && content.contains("proxy-groups:\n")) {
+                val selectBlock = StringBuilder()
+                selectBlock.append("- name: ").append(SELECT_GROUP).append('\n')
+                selectBlock.append("  type: select\n")
+                selectBlock.append("  proxies:\n")
+                selectBlock.append("  - ").append(AUTO_GROUP).append('\n')
+                for (name in proxyNames) {
+                    selectBlock.append("  - ").append(yamlQuote(name)).append('\n')
+                }
+                content = content.replaceFirst("proxy-groups:\n", "proxy-groups:\n$selectBlock")
+                val rulesIdx = content.indexOf("\nrules:\n")
+                if (rulesIdx >= 0) {
+                    val head = content.substring(0, rulesIdx + 8)
+                    val autoRuleRegex = Regex(",${Regex.escape(AUTO_GROUP)}(?=[ \\t]*(?:#.*)?$)", RegexOption.MULTILINE)
+                    val rulesBody = content.substring(rulesIdx + 8).replace(autoRuleRegex, ",$SELECT_GROUP")
+                    content = head + rulesBody
+                }
+            }
+        }
+        return content
     }
 
     /** Reads, validates, and compiles a Clash/Mihomo YAML from a SAF [uri] off the UI thread. */
@@ -192,6 +255,8 @@ internal object EmbeddedProxyConfig {
         sb.append("mixed-port: ").append(PORT_PLACEHOLDER).append('\n')
         sb.append("bind-address: 127.0.0.1\n")
         sb.append("allow-lan: false\n")
+        sb.append("external-controller: 127.0.0.1:").append(CTRL_PORT_PLACEHOLDER).append('\n')
+        sb.append("secret: '").append(CTRL_SECRET_PLACEHOLDER).append("'\n")
         sb.append("mode: rule\n")
         sb.append("log-level: warning\n")
         sb.append("ipv6: false\n")
@@ -235,6 +300,15 @@ internal object EmbeddedProxyConfig {
         val otherPrimaryNodes = primaryNodes.filterNot { RESIDENTIAL_PRIORITY_REGEX.containsMatchIn(it) }
 
         sb.append("proxy-groups:\n")
+        // Top-level selector so users can either stay on automatic tiered routing (AI-PROXY)
+        // or manually pin any individual node from Settings without editing YAML.
+        sb.append("- name: ").append(SELECT_GROUP).append('\n')
+        sb.append("  type: select\n")
+        sb.append("  proxies:\n")
+        sb.append("  - ").append(AUTO_GROUP).append('\n')
+        for (n in emittedNames) {
+            sb.append("  - ").append(yamlQuote(n)).append('\n')
+        }
         val hasPrimary = pinnedHomeNodes.isNotEmpty() || otherPrimaryNodes.isNotEmpty()
         val useTiered = pinnedHomeNodes.isNotEmpty() ||
             (hasPrimary && (hkMoNodes.isNotEmpty() || backupNodes.isNotEmpty())) ||
@@ -923,34 +997,34 @@ internal object EmbeddedProxyConfig {
     }
 
     private val ALLOWED_RULES = listOf(
-        "DOMAIN,accounts.youtube.com,AI-PROXY",
+        "DOMAIN,accounts.youtube.com,GEMINI-SELECT",
         // Allow localized Google account SSO bounce domains (e.g. accounts.google.com.sg / .co.uk / .co.kr / .de)
-        "DOMAIN-REGEX,^accounts\\.google\\.[a-z]{2,3}(\\.[a-z]{2})?$,AI-PROXY",
-        "DOMAIN-SUFFIX,googleapis.com,AI-PROXY",
-        "DOMAIN-SUFFIX,googleapis.cn,AI-PROXY",
-        "DOMAIN-SUFFIX,google.com,AI-PROXY",
-        "DOMAIN-SUFFIX,google.com.hk,AI-PROXY",
-        "DOMAIN-SUFFIX,google.com.tw,AI-PROXY",
-        "DOMAIN-SUFFIX,google.co.jp,AI-PROXY",
-        "DOMAIN-SUFFIX,google,AI-PROXY",
-        "DOMAIN-SUFFIX,googleusercontent.com,AI-PROXY",
-        "DOMAIN-SUFFIX,gstatic.com,AI-PROXY",
-        "DOMAIN-SUFFIX,gstatic.cn,AI-PROXY",
-        "DOMAIN-SUFFIX,withgoogle.com,AI-PROXY",
-        "DOMAIN-SUFFIX,goog,AI-PROXY",
-        "DOMAIN-SUFFIX,google.dev,AI-PROXY",
-        "DOMAIN-SUFFIX,recaptcha.net,AI-PROXY",
-        "DOMAIN-SUFFIX,g.co,AI-PROXY",
-        "DOMAIN-SUFFIX,goo.gl,AI-PROXY",
-        "DOMAIN-SUFFIX,gvt0.com,AI-PROXY",
-        "DOMAIN-SUFFIX,gvt1.com,AI-PROXY",
-        "DOMAIN-SUFFIX,gvt2.com,AI-PROXY",
-        "DOMAIN-SUFFIX,gvt3.com,AI-PROXY",
-        "DOMAIN-SUFFIX,1e100.net,AI-PROXY",
-        "DOMAIN-SUFFIX,ggpht.com,AI-PROXY",
-        "DOMAIN-SUFFIX,deepmind.com,AI-PROXY",
-        "DOMAIN-SUFFIX,github.com,AI-PROXY",
-        "DOMAIN-SUFFIX,githubusercontent.com,AI-PROXY",
-        "DOMAIN-SUFFIX,githubassets.com,AI-PROXY",
+        "DOMAIN-REGEX,^accounts\\.google\\.[a-z]{2,3}(\\.[a-z]{2})?$,GEMINI-SELECT",
+        "DOMAIN-SUFFIX,googleapis.com,GEMINI-SELECT",
+        "DOMAIN-SUFFIX,googleapis.cn,GEMINI-SELECT",
+        "DOMAIN-SUFFIX,google.com,GEMINI-SELECT",
+        "DOMAIN-SUFFIX,google.com.hk,GEMINI-SELECT",
+        "DOMAIN-SUFFIX,google.com.tw,GEMINI-SELECT",
+        "DOMAIN-SUFFIX,google.co.jp,GEMINI-SELECT",
+        "DOMAIN-SUFFIX,google,GEMINI-SELECT",
+        "DOMAIN-SUFFIX,googleusercontent.com,GEMINI-SELECT",
+        "DOMAIN-SUFFIX,gstatic.com,GEMINI-SELECT",
+        "DOMAIN-SUFFIX,gstatic.cn,GEMINI-SELECT",
+        "DOMAIN-SUFFIX,withgoogle.com,GEMINI-SELECT",
+        "DOMAIN-SUFFIX,goog,GEMINI-SELECT",
+        "DOMAIN-SUFFIX,google.dev,GEMINI-SELECT",
+        "DOMAIN-SUFFIX,recaptcha.net,GEMINI-SELECT",
+        "DOMAIN-SUFFIX,g.co,GEMINI-SELECT",
+        "DOMAIN-SUFFIX,goo.gl,GEMINI-SELECT",
+        "DOMAIN-SUFFIX,gvt0.com,GEMINI-SELECT",
+        "DOMAIN-SUFFIX,gvt1.com,GEMINI-SELECT",
+        "DOMAIN-SUFFIX,gvt2.com,GEMINI-SELECT",
+        "DOMAIN-SUFFIX,gvt3.com,GEMINI-SELECT",
+        "DOMAIN-SUFFIX,1e100.net,GEMINI-SELECT",
+        "DOMAIN-SUFFIX,ggpht.com,GEMINI-SELECT",
+        "DOMAIN-SUFFIX,deepmind.com,GEMINI-SELECT",
+        "DOMAIN-SUFFIX,github.com,GEMINI-SELECT",
+        "DOMAIN-SUFFIX,githubusercontent.com,GEMINI-SELECT",
+        "DOMAIN-SUFFIX,githubassets.com,GEMINI-SELECT",
     )
 }

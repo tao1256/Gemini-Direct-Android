@@ -310,6 +310,13 @@ class MainActivity : Activity() {
         if (!quickAskLaunch && !newChatShortcut && openChatUrl == null && !restored) {
             share.handleShareIntent(intent)
         }
+        // Check 7-day subscription auto-refresh a few seconds after launch so cold start is never impacted.
+        val appCtx = applicationContext
+        mainHandler.postDelayed({
+            if (!isFinishing && !isDestroyed) {
+                ProxySubscriptionFetcher.maybeAutoRefreshSubscription(appCtx)
+            }
+        }, 4_500L)
     }
 
     /**
@@ -354,6 +361,7 @@ class MainActivity : Activity() {
         val boot = intent ?: return false
         if (boot.getBooleanExtra(ShareRelayActivity.EXTRA_RELAUNCHED, false) ||
             isTaskRoot ||
+            boot.action == Intent.ACTION_SEND_MULTIPLE ||
             boot.streamUri() != null
         ) {
             return false

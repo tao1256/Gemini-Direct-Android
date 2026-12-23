@@ -37,9 +37,14 @@ class SettingsActivity : Activity() {
     private lateinit var embeddedProxySwitch: MaterialSwitch
     private lateinit var embeddedProxyImportUrlButton: Button
     private lateinit var embeddedProxyImportButton: Button
+    private lateinit var embeddedProxyNodesButton: Button
     private lateinit var embeddedProxyClearButton: Button
+    private lateinit var embeddedProxyAutoUpdateRow: android.view.View
+    private lateinit var embeddedProxyAutoUpdateSummary: TextView
+    private lateinit var embeddedProxyAutoUpdateSwitch: MaterialSwitch
     private lateinit var mcpNameStatus: TextView
     private var suppressEmbeddedSwitchListener: Boolean = false
+    private var suppressAutoUpdateSwitchListener: Boolean = false
     private var pendingInstallApk: java.io.File? = null
     private var isResumedNow: Boolean = false
 
@@ -148,7 +153,11 @@ class SettingsActivity : Activity() {
         embeddedProxySwitch = findViewById(R.id.embedded_proxy_switch)
         embeddedProxyImportUrlButton = findViewById(R.id.embedded_proxy_import_url_button)
         embeddedProxyImportButton = findViewById(R.id.embedded_proxy_import_button)
+        embeddedProxyNodesButton = findViewById(R.id.embedded_proxy_nodes_button)
         embeddedProxyClearButton = findViewById(R.id.embedded_proxy_clear_button)
+        embeddedProxyAutoUpdateRow = findViewById(R.id.embedded_proxy_auto_update_row)
+        embeddedProxyAutoUpdateSummary = findViewById(R.id.embedded_proxy_auto_update_summary)
+        embeddedProxyAutoUpdateSwitch = findViewById(R.id.embedded_proxy_auto_update_switch)
         embeddedProxySwitch.isChecked = isEmbeddedProxyEnabled()
         embeddedProxySwitch.setOnCheckedChangeListener { _, checked ->
             if (suppressEmbeddedSwitchListener) return@setOnCheckedChangeListener
@@ -166,6 +175,7 @@ class SettingsActivity : Activity() {
         }
         embeddedProxyImportUrlButton.setOnClickListener { showImportSubUrlDialog() }
         embeddedProxyImportButton.setOnClickListener { openYamlImportPicker() }
+        embeddedProxyNodesButton.setOnClickListener { showNodeSelectorDialog() }
         embeddedProxyClearButton.setOnClickListener {
             embeddedProxyClearButton.isEnabled = false
             EmbeddedProxyManager.clearConfigAndStop(applicationContext) {
@@ -175,6 +185,11 @@ class SettingsActivity : Activity() {
                 refreshEmbeddedProxyUi()
                 Toast.makeText(this@SettingsActivity, "已清除内置代理配置", Toast.LENGTH_SHORT).show()
             }
+        }
+        embeddedProxyAutoUpdateSwitch.setOnCheckedChangeListener { _, checked ->
+            if (suppressAutoUpdateSwitchListener) return@setOnCheckedChangeListener
+            setEmbeddedProxyAutoUpdateSubEnabled(checked)
+            Log.i(TAG, "Embedded proxy 7-day auto-update -> $checked")
         }
         refreshEmbeddedProxyUi()
 
@@ -198,7 +213,7 @@ class SettingsActivity : Activity() {
         updateStatus = findViewById(R.id.update_status)
         checkUpdateButton.setText(R.string.check_for_updates)
         checkUpdateButton.setOnClickListener { checkForUpdates() }
-        cancelUpdateButton.setOnClickListener { UpdateChecker.cancelDownload() }
+        cancelUpdateButton.setOnClickListener { UpdateChecker.cancelDownload(applicationContext) }
         findViewById<Button>(R.id.open_github_button).setOnClickListener {
             openInBrowser("https://github.com/${SiteConfig.RELEASES_REPO}")
         }
@@ -245,6 +260,7 @@ class SettingsActivity : Activity() {
         }
         UpdateChecker.consumeCompletedApk()?.let { completed ->
             pendingInstallApk = completed
+            LocalNotifier.cancelUpdateDownloadNotification(this)
         }
         pendingInstallApk?.let { apk ->
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || packageManager.canRequestPackageInstalls()) {
@@ -351,8 +367,10 @@ class SettingsActivity : Activity() {
     private fun setProxyImportControlsEnabled(enabled: Boolean) {
         embeddedProxyImportUrlButton.isEnabled = enabled
         embeddedProxyImportButton.isEnabled = enabled
+        embeddedProxyNodesButton.isEnabled = enabled
         embeddedProxyClearButton.isEnabled = enabled
         embeddedProxySwitch.isEnabled = enabled
+        embeddedProxyAutoUpdateSwitch.isEnabled = enabled && getEmbeddedProxySubUrl().isNotEmpty()
     }
 
     private fun startImportFromUrl(url: String) {
@@ -440,14 +458,282 @@ class SettingsActivity : Activity() {
         val nodes = getEmbeddedProxyNodeCount()
         val src = getEmbeddedProxySourceName()
         val hasSubUrl = getEmbeddedProxySubUrl().isNotEmpty()
+        val manualNode = getEmbeddedProxyManualNode()
         embeddedProxyImportUrlButton.text = if (hasSubUrl) "更新订阅链接" else getString(R.string.embedded_proxy_import_url)
+        embeddedProxyNodesButton.visibility = if (hasBin && hasCfg && enabled) android.view.View.VISIBLE else android.view.View.GONE
         embeddedProxyClearButton.visibility = if (hasCfg) android.view.View.VISIBLE else android.view.View.GONE
+        embeddedProxyAutoUpdateRow.visibility = if (hasCfg) android.view.View.VISIBLE else android.view.View.GONE
+        suppressAutoUpdateSwitchListener = true
+        embeddedProxyAutoUpdateSwitch.isChecked = isEmbeddedProxyAutoUpdateSubEnabled()
+        embeddedProxyAutoUpdateSwitch.isEnabled = hasSubUrl
+        suppressAutoUpdateSwitchListener = false
+        embeddedProxyAutoUpdateSummary.text = if (!hasSubUrl) {
+            "通过 HTTPS 订阅链接导入后可启用每 7 天自动静默更新"
+        } else {
+            val lastMs = getEmbeddedProxyLastSubUpdateMs()
+            if (lastMs > 0L) {
+                val days = ((System.currentTimeMillis() - lastMs) / (24L * 60L * 60L * 1000L)).coerceAtLeast(0L)
+                val ago = if (days == 0L) "今天已更新" else "${days} 天前更新"
+                "启动后静默拉取最新节点，失败保留原配置（$ago）"
+            } else {
+                getString(R.string.embedded_proxy_auto_update_summary)
+            }
+        }
+        val modeTag = if (manualNode.isNotEmpty()) "手动：$manualNode" else "自动优选"
         embeddedProxyStatus.text = when {
             !hasBin -> "当前设备架构不支持内置核心（请使用外部 Clash Meta）"
             !hasCfg -> "未导入配置 · 粘贴订阅链接或选 YAML 即可免开 Clash 秒连"
             !enabled -> "已停用 · 已存 $nodes 个节点（$src）"
-            EmbeddedProxyManager.isRunning() -> "运行中 · $nodes 个优选节点（127.0.0.1:${EmbeddedProxyManager.activePort} · $src）"
-            else -> "已就绪 · $nodes 个优选节点（$src · 返回主页自动启动）"
+            EmbeddedProxyManager.isRunning() -> "运行中 · $modeTag · $nodes 个节点（127.0.0.1:${EmbeddedProxyManager.activePort} · $src）"
+            else -> "已就绪 · $modeTag · $nodes 个节点（$src · 返回主页自动启动）"
+        }
+    }
+
+    private fun showNodeSelectorDialog() {
+        val appCtx = applicationContext
+        val activityRef = java.lang.ref.WeakReference(this)
+        val dismissed = java.util.concurrent.atomic.AtomicBoolean(false)
+        val testing = java.util.concurrent.atomic.AtomicBoolean(false)
+        val switchSeq = java.util.concurrent.atomic.AtomicLong(0L)
+        val d = resources.displayMetrics.density
+
+        val root = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            setPadding((20 * d).toInt(), (10 * d).toInt(), (20 * d).toInt(), (4 * d).toInt())
+        }
+        val statusView = TextView(this).apply {
+            text = "正在连接内置代理核心并读取节点…"
+            textSize = 13f
+            setPadding(0, 0, 0, (10 * d).toInt())
+        }
+        val listView = android.widget.ListView(this).apply {
+            dividerHeight = (1 * d).toInt().coerceAtLeast(1)
+        }
+        val listHeight = (resources.displayMetrics.heightPixels * 0.48f).toInt().coerceIn((220 * d).toInt(), (420 * d).toInt())
+        root.addView(statusView)
+        root.addView(listView, android.widget.LinearLayout.LayoutParams(
+            android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+            listHeight,
+        ))
+
+        val items = mutableListOf<String>() // Row 0 = EmbeddedProxyConfig.AUTO_GROUP, rows 1..N = concrete nodes
+        val delays = java.util.concurrent.ConcurrentHashMap<String, Int>() // >0 ms, -1 timeout, -2 testing
+        var currentSelection = EmbeddedProxyConfig.AUTO_GROUP
+        var resolvedNode = ""
+
+        val adapter = object : android.widget.ArrayAdapter<String>(this, 0, items) {
+            override fun getView(position: Int, convertView: android.view.View?, parent: android.view.ViewGroup): android.view.View {
+                val row = (convertView as? android.widget.LinearLayout) ?: android.widget.LinearLayout(context).apply {
+                    orientation = android.widget.LinearLayout.HORIZONTAL
+                    gravity = android.view.Gravity.CENTER_VERTICAL
+                    setPadding((6 * d).toInt(), (12 * d).toInt(), (6 * d).toInt(), (12 * d).toInt())
+                    val nameTv = TextView(context).apply {
+                        id = android.R.id.text1
+                        textSize = 14f
+                        maxLines = 2
+                        ellipsize = android.text.TextUtils.TruncateAt.END
+                    }
+                    val badgeTv = TextView(context).apply {
+                        id = android.R.id.text2
+                        textSize = 12f
+                        setPadding((10 * d).toInt(), 0, 0, 0)
+                    }
+                    addView(nameTv, android.widget.LinearLayout.LayoutParams(0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                    addView(badgeTv, android.widget.LinearLayout.LayoutParams(
+                        android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
+                        android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ))
+                }
+                val item = getItem(position).orEmpty()
+                val isAuto = (item == EmbeddedProxyConfig.AUTO_GROUP)
+                val isSelected = (item == currentSelection)
+                val nameTv = row.findViewById<TextView>(android.R.id.text1)
+                val badgeTv = row.findViewById<TextView>(android.R.id.text2)
+
+                val label = if (isAuto) "⚡ 自动优选（默认）" else item
+                nameTv.text = if (isSelected) "✓ $label" else label
+                nameTv.setTypeface(null, if (isSelected) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
+
+                if (isAuto) {
+                    badgeTv.text = if (isSelected && resolvedNode.isNotEmpty() && resolvedNode != EmbeddedProxyConfig.AUTO_GROUP) {
+                        "当前生效"
+                    } else {
+                        "智能分档"
+                    }
+                    badgeTv.setTextColor(android.graphics.Color.parseColor("#6B7280"))
+                } else {
+                    val ms = delays[item]
+                    when {
+                        ms == null -> {
+                            badgeTv.text = ""
+                        }
+                        ms == -2 -> {
+                            badgeTv.text = "测速中…"
+                            badgeTv.setTextColor(android.graphics.Color.parseColor("#6B7280"))
+                        }
+                        ms <= 0 -> {
+                            badgeTv.text = "超时"
+                            badgeTv.setTextColor(android.graphics.Color.parseColor("#DC2626"))
+                        }
+                        ms < 350 -> {
+                            badgeTv.text = "$ms ms"
+                            badgeTv.setTextColor(android.graphics.Color.parseColor("#16A34A"))
+                        }
+                        ms < 900 -> {
+                            badgeTv.text = "$ms ms"
+                            badgeTv.setTextColor(android.graphics.Color.parseColor("#D97706"))
+                        }
+                        else -> {
+                            badgeTv.text = "$ms ms"
+                            badgeTv.setTextColor(android.graphics.Color.parseColor("#DC2626"))
+                        }
+                    }
+                }
+                return row
+            }
+        }
+        listView.adapter = adapter
+
+        fun updateStatusBanner() {
+            statusView.text = if (currentSelection == EmbeddedProxyConfig.AUTO_GROUP) {
+                val cur = resolvedNode.takeIf { it.isNotEmpty() && it != EmbeddedProxyConfig.AUTO_GROUP }
+                if (cur != null) "当前模式：自动优选 · 正在使用：$cur" else "当前模式：自动优选（按家宽 / 主力 / 港澳 / 备用分档）"
+            } else {
+                "当前模式：手动锁定 · $currentSelection"
+            }
+        }
+
+        val dialog = MaterialAlertDialogBuilder(this)
+            .setTitle("代理节点与延迟测速")
+            .setView(root)
+            .setPositiveButton("全部测速", null)
+            .setNegativeButton("关闭", null)
+            .create()
+
+        dialog.setOnDismissListener {
+            dismissed.set(true)
+        }
+
+        listView.setOnItemClickListener { _, _, position, _ ->
+            if (position !in items.indices) return@setOnItemClickListener
+            val chosen = items[position]
+            val seq = switchSeq.incrementAndGet()
+            statusView.text = "正在切换至 ${if (chosen == EmbeddedProxyConfig.AUTO_GROUP) "自动优选" else chosen}…"
+            kotlin.concurrent.thread(name = "proxy-select-node", isDaemon = true) {
+                val ok = EmbeddedProxyController.selectNode(appCtx, chosen)
+                val updated = if (ok && seq == switchSeq.get()) EmbeddedProxyController.fetchGroupStatus() else null
+                val act = activityRef.get() ?: return@thread
+                act.runOnUiThread {
+                    val live = activityRef.get() ?: return@runOnUiThread
+                    if (dismissed.get() || seq != switchSeq.get() || live.isFinishing || live.isDestroyed) return@runOnUiThread
+                    if (ok) {
+                        currentSelection = updated?.currentSelection ?: chosen
+                        resolvedNode = updated?.resolvedNode ?: chosen
+                        updateStatusBanner()
+                        adapter.notifyDataSetChanged()
+                        live.refreshEmbeddedProxyUi()
+                        val msg = if (chosen == EmbeddedProxyConfig.AUTO_GROUP) {
+                            "已恢复自动优选模式"
+                        } else {
+                            "已手动锁定节点：$chosen"
+                        }
+                        Toast.makeText(live, msg, Toast.LENGTH_SHORT).show()
+                    } else {
+                        updateStatusBanner()
+                        Toast.makeText(live, "节点切换失败，请确认内核已运行", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+        }
+
+        dialog.show()
+        val testButton = dialog.getButton(DialogInterface.BUTTON_POSITIVE)
+        testButton?.isEnabled = false
+        testButton?.setOnClickListener {
+            val concreteNodes = items.filter { it != EmbeddedProxyConfig.AUTO_GROUP }
+            if (concreteNodes.isEmpty() || !testing.compareAndSet(false, true)) return@setOnClickListener
+            testButton.isEnabled = false
+            testButton.text = "测速中…"
+            for (n in concreteNodes) delays[n] = -2
+            adapter.notifyDataSetChanged()
+
+            EmbeddedProxyController.testAllNodesAsync(
+                nodes = concreteNodes,
+                isCancelled = { dismissed.get() || activityRef.get()?.let { it.isFinishing || it.isDestroyed } != false },
+                onNodeResult = { node, ms ->
+                    delays[node] = ms ?: -1
+                    val act = activityRef.get() ?: return@testAllNodesAsync
+                    act.runOnUiThread {
+                        if (!dismissed.get() && !act.isFinishing && !act.isDestroyed) {
+                            adapter.notifyDataSetChanged()
+                        }
+                    }
+                },
+                onComplete = {
+                    testing.set(false)
+                    val act = activityRef.get() ?: return@testAllNodesAsync
+                    act.runOnUiThread {
+                        if (!dismissed.get() && !act.isFinishing && !act.isDestroyed) {
+                            testButton.isEnabled = true
+                            testButton.text = "全部测速"
+                            adapter.notifyDataSetChanged()
+                        }
+                    }
+                },
+            )
+        }
+
+        val loadNodes = {
+            kotlin.concurrent.thread(name = "proxy-fetch-nodes", isDaemon = true) {
+                var status: EmbeddedProxyController.GroupStatus? = null
+                for (attempt in 0 until 8) {
+                    if (dismissed.get()) return@thread
+                    status = EmbeddedProxyController.fetchGroupStatus()
+                    if (status != null) break
+                    try {
+                        Thread.sleep(120L)
+                    } catch (_: InterruptedException) {
+                        return@thread
+                    }
+                }
+                val act = activityRef.get() ?: return@thread
+                act.runOnUiThread {
+                    val live = activityRef.get() ?: return@runOnUiThread
+                    if (dismissed.get() || live.isFinishing || live.isDestroyed) return@runOnUiThread
+                    live.refreshEmbeddedProxyUi()
+                    if (status == null || status.nodes.isEmpty()) {
+                        statusView.text = "未能读取到节点列表（请确认内置代理已启动）"
+                        testButton?.isEnabled = false
+                    } else {
+                        currentSelection = status.currentSelection
+                        resolvedNode = status.resolvedNode
+                        items.clear()
+                        items.add(EmbeddedProxyConfig.AUTO_GROUP)
+                        items.addAll(status.nodes)
+                        updateStatusBanner()
+                        adapter.notifyDataSetChanged()
+                        testButton?.isEnabled = true
+                    }
+                }
+            }
+        }
+
+        if (EmbeddedProxyManager.isRunning()) {
+            loadNodes()
+        } else {
+            EmbeddedProxyManager.ensureStarted(appCtx, applyToWebView = false) { started ->
+                val act = activityRef.get() ?: return@ensureStarted
+                act.runOnUiThread {
+                    val live = activityRef.get() ?: return@runOnUiThread
+                    if (dismissed.get() || live.isFinishing || live.isDestroyed) return@runOnUiThread
+                    if (started) {
+                        loadNodes()
+                    } else {
+                        statusView.text = "内置核心启动失败：${EmbeddedProxyManager.lastError ?: "请检查配置"}"
+                        live.refreshEmbeddedProxyUi()
+                    }
+                }
+            }
         }
     }
 

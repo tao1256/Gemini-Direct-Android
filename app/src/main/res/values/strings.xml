@@ -124,7 +124,13 @@
     <string name="embedded_proxy_summary">不占系统 VPN、仅代理 Gemini、~55ms 启动、划掉即零耗电</string>
     <string name="embedded_proxy_import_url">订阅链接导入</string>
     <string name="embedded_proxy_import">导入 YAML 文件</string>
+    <string name="embedded_proxy_nodes">节点与测速</string>
     <string name="embedded_proxy_clear">清除</string>
+    <string name="embedded_proxy_auto_update_title">每 7 天自动更新订阅</string>
+    <string name="embedded_proxy_auto_update_summary">启动后静默拉取最新节点，失败时自动保留原配置</string>
+    <string name="update_notif_channel_name">应用更新下载</string>
+    <string name="update_notif_channel_desc">显示安装包下载进度与完成提醒</string>
+    <string name="update_notif_cancel">取消下载</string>
     <string name="smart_image_compress_title">图片 / 视频 / Office 智能高清压缩</string>
     <string name="smart_image_compress_summary">照片 >450KB 压至 2560px 高清；视频 >12MB 硬件压为全 1080p HEVC/H.264；PPTX/DOCX/XLSX >3MB 自动压缩内嵌大图（不改排版公式）；关闭可传原文件</string>
 </resources>

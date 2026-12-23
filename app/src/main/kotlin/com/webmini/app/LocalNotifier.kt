@@ -32,17 +32,22 @@ internal object LocalNotifier {
     private const val CHANNEL_ID = "gemini_bg_events"
     private const val LEGACY_QUICK_BAR_CHANNEL_ID = "gemini_quick_ask_bar"
     private const val QUICK_BAR_CHANNEL_ID = "gemini_quick_ask_bar_v2"
+    private const val UPDATE_CHANNEL_ID = "update_download"
     private const val NOTIF_ID = 2101
     private const val NOTIF_ID_QUICK_BAR = 2103
+    private const val NOTIF_ID_UPDATE_DOWNLOAD = 2110
     private const val REQ_QUICK_BAR_OPEN = 2104
     private const val REQ_QUICK_BAR_ASK = 2105
     private const val REQ_QUICK_BAR_MCP = 2106
     private const val REQ_QUICK_BAR_PILL_ASK = 2107
     private const val REQ_QUICK_BAR_PILL_MCP = 2108
+    private const val REQ_UPDATE_OPEN = 2111
+    private const val REQ_UPDATE_CANCEL = 2112
     private const val COOLDOWN_MS = 4_000L
     const val REQ_POST_NOTIFICATIONS = 2102
     const val KEY_QUICK_ASK_TEXT = "gemini_quick_ask_text"
     const val ACTION_QUICK_ASK = "com.tao.gemini.ACTION_QUICK_ASK"
+    const val ACTION_CANCEL_UPDATE_DOWNLOAD = "com.tao.gemini.ACTION_CANCEL_UPDATE_DOWNLOAD"
     const val EXTRA_DIRECT_PROMPT = "extra_direct_prompt"
     const val EXTRA_MOUNT_MCP = "extra_mount_mcp"
     const val EXTRA_AUTO_FOCUS = "extra_auto_focus"
@@ -70,6 +75,9 @@ internal object LocalNotifier {
 
     @Volatile
     private var quickBarChannelReady = false
+
+    @Volatile
+    private var updateChannelReady = false
 
     fun hasPermission(context: Context): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true
@@ -295,6 +303,103 @@ internal object LocalNotifier {
             bgEventPosted = false
         } catch (_: Throwable) {
         }
+    }
+
+    /** Posts or updates the silent ongoing update APK download progress notification with a Cancel action. */
+    fun showUpdateDownloadProgress(context: Context, version: String, percent: Int, statusText: String) {
+        if (!hasPermission(context)) return
+        try {
+            ensureUpdateChannel(context)
+            val immutableFlags = PendingIntent.FLAG_UPDATE_CURRENT or
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0
+
+            val openIntent = Intent(context, SettingsActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            }
+            val openPending = PendingIntent.getActivity(context, REQ_UPDATE_OPEN, openIntent, immutableFlags)
+
+            val cancelIntent = Intent(context, UpdateDownloadCancelReceiver::class.java).apply {
+                action = ACTION_CANCEL_UPDATE_DOWNLOAD
+            }
+            val cancelPending = PendingIntent.getBroadcast(context, REQ_UPDATE_CANCEL, cancelIntent, immutableFlags)
+
+            val clamped = percent.coerceIn(0, 100)
+            val title = if (version.isNotBlank()) "正在下载 Gemini v$version" else "正在下载 Gemini 更新"
+            val notif = NotificationCompat.Builder(context, UPDATE_CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_qs_gemini)
+                .setContentTitle(title)
+                .setContentText(statusText)
+                .setProgress(100, clamped, clamped == 0 && statusText.contains("重试"))
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .setSilent(true)
+                .setCategory(NotificationCompat.CATEGORY_PROGRESS)
+                .setContentIntent(openPending)
+                .addAction(0, context.getString(R.string.update_notif_cancel), cancelPending)
+                .build()
+            NotificationManagerCompat.from(context).notify(NOTIF_ID_UPDATE_DOWNLOAD, notif)
+        } catch (t: Throwable) {
+            Log.w(TAG, "showUpdateDownloadProgress failed", t)
+        }
+    }
+
+    /** Replaces the progress notification with a tap-to-install completion notification. */
+    fun showUpdateDownloadComplete(context: Context, version: String) {
+        if (!hasPermission(context)) return
+        try {
+            ensureUpdateChannel(context)
+            val immutableFlags = PendingIntent.FLAG_UPDATE_CURRENT or
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0
+
+            val openIntent = Intent(context, SettingsActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            }
+            val openPending = PendingIntent.getActivity(context, REQ_UPDATE_OPEN, openIntent, immutableFlags)
+
+            val title = if (version.isNotBlank()) "Gemini v$version 已下载完成" else "Gemini 更新包已下载完成"
+            val notif = NotificationCompat.Builder(context, UPDATE_CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_qs_gemini)
+                .setContentTitle(title)
+                .setContentText("点击打开设置页立即安装")
+                .setOngoing(false)
+                .setAutoCancel(true)
+                .setOnlyAlertOnce(true)
+                .setCategory(NotificationCompat.CATEGORY_STATUS)
+                .setContentIntent(openPending)
+                .build()
+            NotificationManagerCompat.from(context).notify(NOTIF_ID_UPDATE_DOWNLOAD, notif)
+        } catch (t: Throwable) {
+            Log.w(TAG, "showUpdateDownloadComplete failed", t)
+        }
+    }
+
+    fun cancelUpdateDownloadNotification(context: Context) {
+        try {
+            NotificationManagerCompat.from(context).cancel(NOTIF_ID_UPDATE_DOWNLOAD)
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun ensureUpdateChannel(context: Context) {
+        if (updateChannelReady || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+        if (nm.getNotificationChannel(UPDATE_CHANNEL_ID) != null) {
+            updateChannelReady = true
+            return
+        }
+        val channel = NotificationChannel(
+            UPDATE_CHANNEL_ID,
+            context.getString(R.string.update_notif_channel_name),
+            NotificationManager.IMPORTANCE_LOW,
+        ).apply {
+            description = context.getString(R.string.update_notif_channel_desc)
+            setShowBadge(false)
+            enableLights(false)
+            enableVibration(false)
+            setSound(null, null)
+        }
+        nm.createNotificationChannel(channel)
+        updateChannelReady = true
     }
 
     private fun ensureEventChannel(context: Context) {
