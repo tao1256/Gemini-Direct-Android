@@ -32,7 +32,7 @@
   <img src="https://img.shields.io/github/actions/workflow/status/tao1256/Gemini-Direct-Android/build-apk.yml?label=CI&logo=github" alt="CI Status">
 </p>
 
-**[📥 下载最新版 APK (v6.0)](https://github.com/tao1256/Gemini-Direct-Android/releases/latest)** · **[⚡ 3 步上手](#-3-步快速上手)** · **[💻 手机连电脑 MCP](docs/MCP_GUIDE.md)** · **[🛡️ 安全与隐私](#-安全与隐私红线)** · **[❓ 常见问题](#-常见问题-faq)**
+**[📥 下载最新版 APK (v6.0.1)](https://github.com/tao1256/Gemini-Direct-Android/releases/latest)** · **[⚡ 3 步上手](#-3-步快速上手)** · **[💻 手机连电脑 MCP](docs/MCP_GUIDE.md)** · **[🛡️ 安全与隐私](#-安全与隐私红线)** · **[❓ 常见问题](#-常见问题-faq)**
 
 </div>
 
@@ -63,14 +63,14 @@ flowchart LR
     B --> D["🌐 Chromium WebView\n(进程级 ProxyController · 0 VPN 槽位)"]
     C --> B
     D -->|"仅白名单域名\n127.0.0.1 随机端口"| E["🛡️ 内置 mihomo 核心\n(55ms 秒启 · MATCH,REJECT)"]
-    E -->|"家宽置顶 · 屏蔽 HK/MO/CN/RU"| F["✨ 官方 gemini.google.com\n(原版无魔改 · 支持 @MCP 控电脑)"]
+    E -->|"家宽置顶 · 港澳保留热备"| F["✨ 官方 gemini.google.com\n(原版无魔改 · 支持 @MCP 控电脑)"]
 ```
 
 ---
 
 ## ⚔️ 对比传统方案
 
-| 体验维度 | **Gemini Direct v6.0** | 普通网页套壳 | 常驻 Clash / 全局 VPN |
+| 体验维度 | **Gemini Direct v6.0.1** | 普通网页套壳 | 常驻 Clash / 全局 VPN |
 | :--- | :--- | :--- | :--- |
 | **谷歌框架（GMS）** | **不需要**（华为/国产机直装） | 不需要 | 官方 App 强依赖 GMS |
 | **Google 会员要求** | **不需要**（免费直登，会员更强） | 不需要 | 不需要 |
@@ -88,7 +88,7 @@ flowchart LR
 ## ⚡ 3 步快速上手
 
 ### 第 1 步 · 下载安装
-前往 [Releases 最新版](https://github.com/tao1256/Gemini-Direct-Android/releases/latest) 下载 `Gemini-v6.0.apk` 直接安装（支持 Android 5.0+，主流 ARM64 机型自动启用内置核心）。
+前往 [Releases 最新版](https://github.com/tao1256/Gemini-Direct-Android/releases/latest) 下载 `Gemini-v6.0.1.apk` 直接安装（支持 Android 5.0+，主流 ARM64 机型自动启用内置核心）。
 
 ### 第 2 步 · 一次性导入代理订阅（以后彻底免手开代理）
 1. 长按桌面 Gemini 图标 → 点 **「Gemini 设置」**（长按菜单极简，仅保留 **发起新对话** 和 **Gemini 设置**）；
@@ -100,11 +100,12 @@ flowchart LR
 <details>
 <summary>🔍 点击展开：自动节点分档与地区屏蔽策略</summary>
 
-- **自动屏蔽 Gemini 不支持地区**：自动剔除香港 / 澳门 / 中国大陆 / 俄罗斯节点（覆盖中英文名称与国旗 Emoji），避免撞地区封锁；
-- **三层智能路由**：
-  1. **Tier 1 主力置顶**：名称含「家宽 / 住宅 / 原生家宽」的节点自动置顶，最低 Google 风控概率；
-  2. **Tier 2 主力热备**：其余主力归入 `PRIMARY-AUTO`（`url-test`, `lazy: true` 零空闲探测）；
-  3. **Tier 3 零流量兜底**：含「备用 / 按量 / Backup / Metered」的节点归入 `BACKUP-AI`（`lazy: true`，主力全挂才启用）；
+- **智能地区路由（不再一刀切剔除港澳节点）**：仅自动屏蔽中国大陆 / 俄罗斯节点；**保留全部香港 / 澳门节点为次级热备（`HKMO-AI`）**——有台/日/新/美节点时优先走非港澳节点避开送中风控，使用解锁港澳专线或仅含港澳订阅时照样开箱即用；
+- **四层智能分档**：
+  1. **Tier 1 主力置顶**：非港澳「家宽 / 住宅 / 原生家宽」节点自动置顶，最低 Google 风控概率；
+  2. **Tier 2 主力热备**：其余非港澳主力归入 `PRIMARY-AUTO`（`url-test`, `lazy: true` 零空闲探测）；
+  3. **Tier 3 港澳热备**：香港 / 澳门节点归入 `HKMO-AI`（`lazy: true`），既不会因低延迟抢占导致未解锁节点送中，也能完美支持解锁港澳专线与纯港澳订阅；
+  4. **Tier 4 零流量兜底**：含「备用 / 按量 / Backup / Metered」的节点归入 `BACKUP-AI`（`lazy: true`，主力全挂才启用）；
 - **与外部 Clash 和平共处**：检测到系统已开外部 VPN / Clash 时自动让位，关闭外部 VPN 后无缝切回内置核心。
 
 </details>

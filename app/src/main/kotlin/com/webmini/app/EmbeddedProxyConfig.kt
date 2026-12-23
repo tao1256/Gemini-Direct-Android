@@ -37,9 +37,14 @@ internal object EmbeddedProxyConfig {
         "(剩余流量|套餐到期|过期时间|官网|到期|流量|重置|网址|更新订阅|expire|traffic)",
         RegexOption.IGNORE_CASE,
     )
-    // Exclude Gemini-unsupported regions (HK/MO/CN/RU) automatically so imports never hit geo-blocks.
+    // Exclude strictly unsupported regions (CN/RU) automatically; keep HK/MO as lower-priority fallback
+    // so users with unlocked HK/MO nodes (or HK/MO-only subscriptions) can still use them seamlessly.
     private val UNSUPPORTED_GEMINI_REGION_REGEX = Regex(
-        "(香港|澳門|澳门|中国|中國|俄罗斯|俄羅斯|🇭🇰|🇲🇴|🇨🇳|🇷🇺|\\b(?:HK|MO|CN|RU)\\b|Hong\\s*Kong|Macau)",
+        "(中国|中國|俄罗斯|俄羅斯|🇨🇳|🇷🇺|\\b(?:CN|RU)\\b)",
+        RegexOption.IGNORE_CASE,
+    )
+    private val DEPRIORITIZED_REGION_REGEX = Regex(
+        "(香港|澳門|澳门|🇭🇰|🇲🇴|\\b(?:HK|MO)\\b|Hong\\s*Kong|Macau)",
         RegexOption.IGNORE_CASE,
     )
     // Pay-per-GB / metered backup providers stay strictly in fallback tier so they burn 0 bytes unless primary is down.
@@ -209,26 +214,38 @@ internal object EmbeddedProxyConfig {
         sb.append("  - 119.29.29.29\n")
 
         sb.append("proxies:\n")
+        val emittedNames = mutableListOf<String>()
         for (name in selectedNames) {
             val block = allProxies[name] ?: continue
             val sanitizedBlock = sanitizeProxyBlockForTemplate(block) ?: continue
+            emittedNames.add(name)
             for (line in sanitizedBlock) {
                 sb.append(line).append('\n')
             }
         }
+        if (emittedNames.isEmpty()) {
+            return ImportResult(false, errorMessage = "未提取到合法可用的代理节点")
+        }
 
-        val primaryNodes = selectedNames.filterNot { BACKUP_TIER_REGEX.containsMatchIn(it) }
+        val backupNodes = emittedNames.filter { BACKUP_TIER_REGEX.containsMatchIn(it) }
+        val nonBackupNodes = emittedNames.filterNot { BACKUP_TIER_REGEX.containsMatchIn(it) }
+        val hkMoNodes = nonBackupNodes.filter { DEPRIORITIZED_REGION_REGEX.containsMatchIn(it) }
+        val primaryNodes = nonBackupNodes.filterNot { DEPRIORITIZED_REGION_REGEX.containsMatchIn(it) }
         val pinnedHomeNodes = primaryNodes.filter { RESIDENTIAL_PRIORITY_REGEX.containsMatchIn(it) }
         val otherPrimaryNodes = primaryNodes.filterNot { RESIDENTIAL_PRIORITY_REGEX.containsMatchIn(it) }
-        val backupNodes = selectedNames.filter { BACKUP_TIER_REGEX.containsMatchIn(it) }
 
         sb.append("proxy-groups:\n")
-        val useTiered = pinnedHomeNodes.isNotEmpty() || (primaryNodes.isNotEmpty() && backupNodes.isNotEmpty())
+        val hasPrimary = pinnedHomeNodes.isNotEmpty() || otherPrimaryNodes.isNotEmpty()
+        val useTiered = pinnedHomeNodes.isNotEmpty() ||
+            (hasPrimary && (hkMoNodes.isNotEmpty() || backupNodes.isNotEmpty())) ||
+            (hkMoNodes.isNotEmpty() && backupNodes.isNotEmpty())
         if (useTiered) {
-            // 3-tier routing:
-            //   Tier 1: Residential/home-broadband nodes (e.g. 台湾家宽-IEPL 02) pinned first (lowest captcha risk).
-            //   Tier 2: PRIMARY-AUTO (url-test across remaining primary nodes, lazy: true -> 0 idle probes).
-            //   Tier 3: BACKUP-AI (metered backup nodes, lazy: true -> 0 bytes unless all primary nodes fail).
+            // Tiered routing:
+            //   Tier 1: Non-HK/MO residential/home-broadband nodes pinned first (lowest captcha risk).
+            //   Tier 2: PRIMARY-AUTO (url-test across remaining non-HK/MO primary nodes).
+            //   Tier 3: HKMO-AI (HK/MO nodes kept intact as lower-priority fallback — prevents locked HK
+            //           nodes from winning latency probes while still supporting unlocked/HK-only configs).
+            //   Tier 4: BACKUP-AI (metered backup nodes, lazy: true -> 0 bytes unless primary/HKMO fail).
             sb.append("- name: AI-PROXY\n")
             sb.append("  type: fallback\n")
             sb.append("  url: https://www.google.com/generate_204\n")
@@ -242,6 +259,9 @@ internal object EmbeddedProxyConfig {
             }
             if (otherPrimaryNodes.isNotEmpty()) {
                 sb.append("  - PRIMARY-AUTO\n")
+            }
+            if (hkMoNodes.isNotEmpty()) {
+                sb.append("  - HKMO-AI\n")
             }
             if (backupNodes.isNotEmpty()) {
                 sb.append("  - BACKUP-AI\n")
@@ -257,6 +277,20 @@ internal object EmbeddedProxyConfig {
                 sb.append("  lazy: ").append(if (pinnedHomeNodes.isNotEmpty()) "true" else "false").append('\n')
                 sb.append("  proxies:\n")
                 for (name in otherPrimaryNodes) {
+                    sb.append("  - ").append(yamlQuote(name)).append('\n')
+                }
+            }
+            if (hkMoNodes.isNotEmpty()) {
+                sb.append("- name: HKMO-AI\n")
+                sb.append("  type: url-test\n")
+                sb.append("  url: https://www.google.com/generate_204\n")
+                sb.append("  expected-status: '204'\n")
+                sb.append("  interval: 600\n")
+                sb.append("  timeout: 5000\n")
+                sb.append("  tolerance: 150\n")
+                sb.append("  lazy: ").append(if (hasPrimary) "true" else "false").append('\n')
+                sb.append("  proxies:\n")
+                for (name in hkMoNodes) {
                     sb.append("  - ").append(yamlQuote(name)).append('\n')
                 }
             }
@@ -284,7 +318,7 @@ internal object EmbeddedProxyConfig {
             sb.append("  tolerance: 150\n")
             sb.append("  lazy: false\n")
             sb.append("  proxies:\n")
-            for (name in selectedNames) {
+            for (name in emittedNames) {
                 sb.append("  - ").append(yamlQuote(name)).append('\n')
             }
         }
@@ -299,9 +333,9 @@ internal object EmbeddedProxyConfig {
 
         return try {
             writePrivateAtomic(templateFile(context), sb.toString())
-            context.setEmbeddedProxyMeta(selectedNames.size, sourceName)
-            Log.i(TAG, "EmbeddedProxyConfig: compiled ${selectedNames.size} node(s) from $sourceName")
-            ImportResult(true, nodeCount = selectedNames.size, sourceName = sourceName)
+            context.setEmbeddedProxyMeta(emittedNames.size, sourceName)
+            Log.i(TAG, "EmbeddedProxyConfig: compiled ${emittedNames.size} node(s) from $sourceName")
+            ImportResult(true, nodeCount = emittedNames.size, sourceName = sourceName)
         } catch (t: Throwable) {
             Log.e(TAG, "EmbeddedProxyConfig save failed", t)
             ImportResult(false, errorMessage = "保存配置失败：${t.message}")

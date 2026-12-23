@@ -28,6 +28,7 @@ import kotlin.math.abs
 class SettingsActivity : Activity() {
 
     private lateinit var checkUpdateButton: Button
+    private lateinit var cancelUpdateButton: Button
     private lateinit var updateStatus: TextView
     private lateinit var pageZoomValue: TextView
     private lateinit var pageZoomSeekBar: SeekBar
@@ -40,8 +41,43 @@ class SettingsActivity : Activity() {
     private lateinit var mcpNameStatus: TextView
     private var suppressEmbeddedSwitchListener: Boolean = false
     private var pendingInstallApk: java.io.File? = null
-    private var updateDownloadInProgress: Boolean = false
     private var isResumedNow: Boolean = false
+
+    private val updateDownloadListener = object : UpdateChecker.DownloadListener {
+        override fun onStatusChanged(statusText: String) {
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                updateStatus.text = statusText
+                syncUpdateButtons()
+            }
+        }
+
+        override fun onFinished(apkFile: java.io.File?, errorMessage: String?, wasCancelled: Boolean) {
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                syncUpdateButtons()
+                when {
+                    wasCancelled -> {
+                        updateStatus.text = "已取消下载"
+                        Toast.makeText(this@SettingsActivity, "已取消更新包下载", Toast.LENGTH_SHORT).show()
+                    }
+                    apkFile != null -> {
+                        if (isResumedNow) {
+                            updateStatus.text = "v${UpdateChecker.currentVersionLabel} 下载完成，正在调起系统安装器…"
+                            launchApkInstaller(apkFile)
+                        } else {
+                            pendingInstallApk = apkFile
+                            updateStatus.text = "v${UpdateChecker.currentVersionLabel} 已下载完成，回到设置页将自动安装"
+                        }
+                    }
+                    else -> {
+                        updateStatus.text = "下载失败：${errorMessage ?: "请检查网络或切换节点后重试"}"
+                        Toast.makeText(this@SettingsActivity, "下载失败：${errorMessage ?: "未知错误"}", Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         setTheme(R.style.AppTheme)
@@ -158,9 +194,11 @@ class SettingsActivity : Activity() {
         setupReloadPage()
 
         checkUpdateButton = findViewById(R.id.check_update_button)
+        cancelUpdateButton = findViewById(R.id.cancel_update_button)
         updateStatus = findViewById(R.id.update_status)
         checkUpdateButton.setText(R.string.check_for_updates)
         checkUpdateButton.setOnClickListener { checkForUpdates() }
+        cancelUpdateButton.setOnClickListener { UpdateChecker.cancelDownload() }
         findViewById<Button>(R.id.open_github_button).setOnClickListener {
             openInBrowser("https://github.com/${SiteConfig.RELEASES_REPO}")
         }
@@ -199,7 +237,14 @@ class SettingsActivity : Activity() {
             refreshMcpNameUi()
         }
         if (::checkUpdateButton.isInitialized) {
-            checkUpdateButton.isEnabled = !UpdateChecker.isDownloading()
+            UpdateChecker.setDownloadListener(updateDownloadListener)
+            syncUpdateButtons()
+            if (UpdateChecker.isDownloading() && UpdateChecker.currentStatusText.isNotEmpty()) {
+                updateStatus.text = UpdateChecker.currentStatusText
+            }
+        }
+        UpdateChecker.consumeCompletedApk()?.let { completed ->
+            pendingInstallApk = completed
         }
         pendingInstallApk?.let { apk ->
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || packageManager.canRequestPackageInstalls()) {
@@ -209,16 +254,27 @@ class SettingsActivity : Activity() {
         }
     }
 
+    private fun syncUpdateButtons() {
+        val active = UpdateChecker.isDownloading()
+        checkUpdateButton.isEnabled = !active
+        cancelUpdateButton.visibility = if (active) android.view.View.VISIBLE else android.view.View.GONE
+    }
+
     override fun onPause() {
         isResumedNow = false
+        UpdateChecker.setDownloadListener(null)
         super.onPause()
     }
 
     override fun onStop() {
         super.onStop()
-        if (!isChangingConfigurations && !MainActivity.isCurrentlyForeground() && EmbeddedProxyManager.isRunning()) {
-            val delay = if (updateDownloadInProgress) 180_000L else 15_000L
-            EmbeddedProxyManager.scheduleIdleStop(delay)
+        // Never kill the embedded proxy process while an update APK download is still running!
+        if (!isChangingConfigurations &&
+            !UpdateChecker.isDownloading() &&
+            !MainActivity.isCurrentlyForeground() &&
+            EmbeddedProxyManager.isRunning()
+        ) {
+            EmbeddedProxyManager.scheduleIdleStop(15_000L)
         }
     }
 
@@ -586,71 +642,34 @@ class SettingsActivity : Activity() {
     }
 
     private fun startInAppApkDownload(asset: UpdateChecker.ReleaseAssetInfo, latestVersion: String) {
-        updateDownloadInProgress = true
         checkUpdateButton.isEnabled = false
+        cancelUpdateButton.visibility = android.view.View.VISIBLE
         EmbeddedProxyManager.cancelIdleStop()
         updateStatus.text = "正在通过内置代理下载 v$latestVersion（0%）…"
         val appCtx = applicationContext
         val activityRef = java.lang.ref.WeakReference(this)
         val beginDownload = {
+            UpdateChecker.setDownloadListener(activityRef.get()?.updateDownloadListener)
             UpdateChecker.downloadApkViaProxy(
                 context = appCtx,
                 asset = asset,
                 versionLabel = latestVersion,
-                onProgress = { pct ->
-                    val act = activityRef.get() ?: return@downloadApkViaProxy
-                    act.runOnUiThread {
-                        val live = activityRef.get() ?: return@runOnUiThread
-                        if (!live.isFinishing && !live.isDestroyed) {
-                            live.updateStatus.text = "正在通过内置代理下载 v$latestVersion（$pct%）…"
-                        }
-                    }
-                },
-                onComplete = { apkFile, err ->
-                    val act = activityRef.get()
-                    if (act == null) {
-                        if (!MainActivity.isCurrentlyForeground() && EmbeddedProxyManager.isRunning()) {
-                            EmbeddedProxyManager.scheduleIdleStop(15_000L)
-                        }
-                        return@downloadApkViaProxy
-                    }
-                    act.runOnUiThread {
-                        val live = activityRef.get()
-                        if (live == null) {
-                            if (!MainActivity.isCurrentlyForeground() && EmbeddedProxyManager.isRunning()) {
-                                EmbeddedProxyManager.scheduleIdleStop(15_000L)
-                            }
-                            return@runOnUiThread
-                        }
-                        live.updateDownloadInProgress = false
-                        if (!live.isResumedNow && !MainActivity.isCurrentlyForeground() && EmbeddedProxyManager.isRunning()) {
-                            EmbeddedProxyManager.scheduleIdleStop(15_000L)
-                        }
-                        if (live.isFinishing || live.isDestroyed) return@runOnUiThread
-                        live.checkUpdateButton.isEnabled = true
-                        if (apkFile != null) {
-                            if (live.isResumedNow) {
-                                live.updateStatus.text = "v$latestVersion 下载完成，正在调起系统安装器…"
-                                live.launchApkInstaller(apkFile)
-                            } else {
-                                // Defer installer launch until resumed to avoid Android 10+ BAL silent drop.
-                                live.pendingInstallApk = apkFile
-                                live.updateStatus.text = "v$latestVersion 已下载完成，回到设置页将自动安装"
-                            }
-                        } else {
-                            live.updateStatus.text = "下载失败：${err ?: "请检查网络或切换节点后重试"}"
-                            Toast.makeText(live, "下载失败：${err ?: "未知错误"}", Toast.LENGTH_LONG).show()
-                        }
-                    }
-                },
             )
         }
         if (EmbeddedProxyManager.shouldUseEmbedded(this) && !EmbeddedProxyManager.isRunning()) {
             EmbeddedProxyManager.ensureStarted(appCtx, applyToWebView = false) {
-                val act = activityRef.get() ?: return@ensureStarted
-                act.runOnUiThread {
-                    val live = activityRef.get() ?: return@runOnUiThread
-                    if (!live.isFinishing && !live.isDestroyed) beginDownload()
+                val act = activityRef.get()
+                if (act != null) {
+                    act.runOnUiThread {
+                        val live = activityRef.get()
+                        if (live != null && !live.isFinishing && !live.isDestroyed) {
+                            beginDownload()
+                        } else {
+                            UpdateChecker.downloadApkViaProxy(appCtx, asset, latestVersion)
+                        }
+                    }
+                } else {
+                    UpdateChecker.downloadApkViaProxy(appCtx, asset, latestVersion)
                 }
             }
         } else {

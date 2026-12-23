@@ -76,6 +76,11 @@ internal object EmbeddedProxyManager {
         private set
 
     private val idleStopRunnable = Runnable {
+        if (com.webmini.app.webview.UpdateChecker.isDownloading()) {
+            Log.i(TAG, "EmbeddedProxyManager: update download in progress, deferring idle stop")
+            scheduleIdleStop(30_000L)
+            return@Runnable
+        }
         Log.i(TAG, "EmbeddedProxyManager: idle timeout reached, stopping core to save power")
         stopNow(clearWebView = true)
     }

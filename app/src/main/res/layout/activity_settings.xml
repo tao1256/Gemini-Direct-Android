@@ -992,6 +992,17 @@
                         app:cornerRadius="12dp" />
 
                     <com.google.android.material.button.MaterialButton
+                        android:id="@+id/cancel_update_button"
+                        style="@style/Widget.Material3.Button.OutlinedButton"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="8dp"
+                        android:text="取消下载"
+                        android:textSize="13sp"
+                        android:visibility="gone"
+                        app:cornerRadius="12dp" />
+
+                    <com.google.android.material.button.MaterialButton
                         android:id="@+id/open_github_button"
                         style="@style/Widget.Material3.Button.OutlinedButton"
                         android:layout_width="wrap_content"

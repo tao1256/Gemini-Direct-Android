@@ -40,8 +40,57 @@ object UpdateChecker {
     private const val MAX_APK_BYTES = 120L * 1024L * 1024L
     private const val UPDATE_CACHE_DIR = "update_apks"
     private val downloading = AtomicBoolean(false)
+    private val cancelled = AtomicBoolean(false)
+
+    @Volatile
+    private var activeConnection: HttpURLConnection? = null
+
+    @Volatile
+    private var downloadThread: Thread? = null
+
+    @Volatile
+    var currentStatusText: String = ""
+        private set
+
+    @Volatile
+    var currentVersionLabel: String = ""
+        private set
+
+    @Volatile
+    private var pendingCompletedApk: File? = null
+
+    interface DownloadListener {
+        fun onStatusChanged(statusText: String)
+        fun onFinished(apkFile: File?, errorMessage: String?, wasCancelled: Boolean)
+    }
+
+    @Volatile
+    private var downloadListener: DownloadListener? = null
 
     fun isDownloading(): Boolean = downloading.get()
+
+    fun setDownloadListener(listener: DownloadListener?) {
+        downloadListener = listener
+    }
+
+    fun consumeCompletedApk(): File? {
+        val apk = pendingCompletedApk
+        pendingCompletedApk = null
+        return apk?.takeIf { it.isFile && it.length() > 100_000L }
+    }
+
+    fun cancelDownload() {
+        if (!downloading.get()) return
+        cancelled.set(true)
+        currentStatusText = "正在取消下载…"
+        downloadListener?.onStatusChanged(currentStatusText)
+        val conn = activeConnection
+        val worker = downloadThread
+        thread(name = "update-apk-cancel", isDaemon = true) {
+            runCatching { conn?.disconnect() }
+            runCatching { worker?.interrupt() }
+        }
+    }
 
     data class ReleaseAssetInfo(
         val downloadUrl: String,
@@ -100,40 +149,65 @@ object UpdateChecker {
         context: Context,
         asset: ReleaseAssetInfo,
         versionLabel: String,
-        onProgress: (percent: Int) -> Unit,
-        onComplete: (apkFile: File?, errorMessage: String?) -> Unit,
     ) {
         if (!downloading.compareAndSet(false, true)) {
-            onComplete(null, "已有更新包正在下载中，请稍候")
+            downloadListener?.onStatusChanged(currentStatusText.ifEmpty { "已有更新包正在下载中，请稍候" })
             return
         }
+        cancelled.set(false)
+        pendingCompletedApk = null
+        currentVersionLabel = versionLabel
+        currentStatusText = "正在通过内置代理下载 v$versionLabel（0%）…"
+        downloadListener?.onStatusChanged(currentStatusText)
+        EmbeddedProxyManager.cancelIdleStop()
+
         val appCtx = context.applicationContext
-        thread(name = "update-apk-download", isDaemon = true) {
+        val worker = thread(name = "update-apk-download", isDaemon = true) {
+            var tmpFile: File? = null
             try {
                 val dir = File(appCtx.cacheDir, UPDATE_CACHE_DIR).apply { if (!exists()) mkdirs() }
                 val safeVer = versionLabel.replace(Regex("[^A-Za-z0-9._-]"), "_").take(24).ifEmpty { "latest" }
                 val targetFile = File(dir, "Gemini-v$safeVer.apk")
-                val tmpFile = File(dir, "Gemini-v$safeVer.apk.tmp")
+                tmpFile = File(dir, "Gemini-v$safeVer.apk.tmp")
 
                 val primaryProxy = EmbeddedProxyManager.javaProxy()
-                val proxiesToTry = if (primaryProxy != Proxy.NO_PROXY) {
-                    listOf(primaryProxy, Proxy.NO_PROXY)
+                val attempts = if (primaryProxy != Proxy.NO_PROXY) {
+                    // Retry once over embedded proxy before falling back to direct network.
+                    listOf(primaryProxy, primaryProxy, Proxy.NO_PROXY)
                 } else {
                     listOf(Proxy.NO_PROXY)
                 }
 
                 var lastErr = "下载失败"
-                for (proxy in proxiesToTry) {
+                for ((attemptIdx, proxy) in attempts.withIndex()) {
+                    if (cancelled.get()) break
                     try {
                         runCatching { tmpFile.delete() }
-                        downloadStreamed(asset.downloadUrl, proxy, tmpFile, onProgress)
+                        if (attemptIdx == 1 && proxy != Proxy.NO_PROXY) {
+                            currentStatusText = "内置代理连接波动，正在自动重试 v$versionLabel…"
+                            downloadListener?.onStatusChanged(currentStatusText)
+                        } else if (attemptIdx > 0 && proxy == Proxy.NO_PROXY) {
+                            currentStatusText = "正在尝试直连下载 v$versionLabel…"
+                            downloadListener?.onStatusChanged(currentStatusText)
+                        }
+                        downloadStreamed(asset.downloadUrl, proxy, tmpFile) { pct ->
+                            if (!cancelled.get()) {
+                                val via = if (proxy != Proxy.NO_PROXY) "内置代理" else "直连"
+                                currentStatusText = "正在通过${via}下载 v$versionLabel（$pct%）…"
+                                downloadListener?.onStatusChanged(currentStatusText)
+                            }
+                        }
+                        if (cancelled.get()) break
+
+                        currentStatusText = "正在校验 v$versionLabel 完整性与签名…"
+                        downloadListener?.onStatusChanged(currentStatusText)
 
                         val expectedHash = asset.expectedSha256
                         if (!expectedHash.isNullOrBlank()) {
                             val actualHash = sha256Of(tmpFile)
                             if (!actualHash.equals(expectedHash, ignoreCase = true)) {
                                 runCatching { tmpFile.delete() }
-                                onComplete(null, "安装包 SHA-256 校验失败，已中止安装")
+                                finishDownload(null, "安装包 SHA-256 校验失败，已中止安装", false)
                                 return@thread
                             }
                         }
@@ -141,7 +215,7 @@ object UpdateChecker {
                         val sigErr = verifyApkPackageAndSignature(appCtx, tmpFile)
                         if (sigErr != null) {
                             runCatching { tmpFile.delete() }
-                            onComplete(null, sigErr)
+                            finishDownload(null, sigErr, false)
                             return@thread
                         }
 
@@ -150,18 +224,47 @@ object UpdateChecker {
                             tmpFile.copyTo(targetFile, overwrite = true)
                             tmpFile.delete()
                         }
-                        onComplete(targetFile, null)
+                        finishDownload(targetFile, null, false)
                         return@thread
                     } catch (t: Throwable) {
                         runCatching { tmpFile.delete() }
-                        Log.w(TAG, "APK download attempt failed (proxy=${proxy != Proxy.NO_PROXY}): ${t.javaClass.simpleName}")
+                        if (cancelled.get()) break
+                        Log.w(TAG, "APK download attempt #$attemptIdx failed (proxy=${proxy != Proxy.NO_PROXY}): ${t.javaClass.simpleName}")
                         lastErr = t.message ?: t.javaClass.simpleName
                     }
                 }
-                onComplete(null, lastErr)
+                if (cancelled.get()) {
+                    runCatching { tmpFile?.delete() }
+                    finishDownload(null, null, true)
+                } else {
+                    finishDownload(null, lastErr, false)
+                }
             } finally {
+                activeConnection = null
+                downloadThread = null
                 downloading.set(false)
+                cancelled.set(false)
+                // Only schedule idle proxy stop AFTER download has completely ended.
+                if (downloadListener == null && !com.webmini.app.MainActivity.isCurrentlyForeground() && EmbeddedProxyManager.isRunning()) {
+                    EmbeddedProxyManager.scheduleIdleStop(15_000L)
+                }
             }
+        }
+        downloadThread = worker
+    }
+
+    private fun finishDownload(apkFile: File?, errorMessage: String?, wasCancelled: Boolean) {
+        currentStatusText = when {
+            wasCancelled -> "已取消下载"
+            apkFile != null -> "v$currentVersionLabel 下载完成，正在调起系统安装器…"
+            else -> "下载失败：${errorMessage ?: "请检查网络或切换节点后重试"}"
+        }
+        val listener = downloadListener
+        if (listener != null) {
+            listener.onFinished(apkFile, errorMessage, wasCancelled)
+        } else if (apkFile != null) {
+            // User left Settings while downloading; keep APK ready for instant install on return.
+            pendingCompletedApk = apkFile
         }
     }
 
@@ -242,15 +345,19 @@ object UpdateChecker {
         onProgress: (Int) -> Unit,
     ) {
         var currentUri = URI(startUrl)
+        val isDirect = (proxy == Proxy.NO_PROXY)
         for (hop in 0..MAX_REDIRECTS) {
+            if (cancelled.get()) throw java.io.InterruptedIOException("cancelled")
             requireAllowedGitHubUrl(currentUri)
             val conn = URL(currentUri.toASCIIString()).openConnection(proxy) as HttpURLConnection
+            activeConnection = conn
             try {
                 conn.instanceFollowRedirects = false
-                conn.connectTimeout = 15_000
-                conn.readTimeout = 45_000
+                conn.connectTimeout = if (isDirect) 8_000 else 15_000
+                conn.readTimeout = if (isDirect) 15_000 else 35_000
                 conn.setRequestProperty("User-Agent", USER_AGENT)
                 val code = conn.responseCode
+                if (cancelled.get()) throw java.io.InterruptedIOException("cancelled")
                 if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
                     val loc = conn.getHeaderField("Location")?.trim()
                     if (loc.isNullOrEmpty()) throw IllegalStateException("重定向地址为空（HTTP $code）")
@@ -276,6 +383,7 @@ object UpdateChecker {
                     FileOutputStream(outFile).use { fos ->
                         val buf = ByteArray(32 * 1024)
                         while (true) {
+                            if (cancelled.get()) throw java.io.InterruptedIOException("cancelled")
                             val n = input.read(buf)
                             if (n <= 0) break
                             total += n
@@ -299,6 +407,7 @@ object UpdateChecker {
                 onProgress(100)
                 return
             } finally {
+                if (activeConnection === conn) activeConnection = null
                 conn.disconnect()
             }
         }
