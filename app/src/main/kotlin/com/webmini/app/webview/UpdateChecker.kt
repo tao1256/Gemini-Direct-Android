@@ -84,17 +84,22 @@ object UpdateChecker {
         }
     }
 
-    /** The direct `app-release.apk` link if the release has one, otherwise the release page. */
+    /** Direct `.apk` download link if the release has one (prefers Gemini-*.apk / app-release.apk), else release page. */
     private fun downloadUrl(release: JSONObject): String {
         val page = release.optString("html_url", "")
         val assets = release.optJSONArray("assets") ?: return page
+        var fallbackApkUrl = ""
         for (i in 0 until assets.length()) {
             val asset = assets.optJSONObject(i) ?: continue
-            if (asset.optString("name", "") != APK_ASSET) continue
+            val name = asset.optString("name", "")
             val url = asset.optString("browser_download_url", "")
-            if (url.isNotEmpty()) return url
+            if (url.isEmpty() || !name.endsWith(".apk", ignoreCase = true)) continue
+            if (name == APK_ASSET || name.startsWith("Gemini-v", ignoreCase = true)) {
+                return url
+            }
+            if (fallbackApkUrl.isEmpty()) fallbackApkUrl = url
         }
-        return page
+        return fallbackApkUrl.ifEmpty { page }
     }
 
     /**

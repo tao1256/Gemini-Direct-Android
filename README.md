@@ -1,240 +1,154 @@
 <div align="center">
 
-<img src="app/src/main/res/mipmap-xxxhdpi/ic_launcher.png" width="132" alt="Gemini logo">
+<img src="app/src/main/res/mipmap-xxxhdpi/ic_launcher.png" width="120" alt="Gemini Direct Logo">
 
-# Gemini · 免 Clash 极速安卓客户端
+# Gemini Direct for Android
 
-**无需谷歌框架（GMS）· 官方 Gemini 原版无魔改不封号 · 无需手动开代理，一次配置好后直接点击秒用！**
+**无需谷歌框架 · 无需 Google 会员 · 官方原版无魔改不封号 · 无需手动开代理，一次配好直接点开秒用**
 
-内置官方 Mihomo 核心，55 ms 秒启——不占系统 VPN 槽位、状态栏无 VPN 图标、零后台耗电的 Gemini 安卓桌面客户端。
+*No GMS Required · Free Google Account Ready · Official Unmodified Gemini (Ban-Safe) · Configure Once, Tap & Go*
 
-**English:** *No GMS / Google Play Services required · Official unmodified Gemini web client (zero third-party relay, ban-safe) · No need to toggle proxy apps manually — import your Clash YAML once, then tap and go (~55 ms cold core start, zero system VPN slot, zero background drain).*
+<p>
+  <a href="https://github.com/tao1256/Gemini-Direct-Android/releases/latest">
+    <img src="https://img.shields.io/github/v/release/tao1256/Gemini-Direct-Android?style=for-the-badge&logo=github&color=2563EB&label=Download" alt="Latest Release">
+  </a>
+  <a href="https://github.com/tao1256/Gemini-Direct-Android/stargazers">
+    <img src="https://img.shields.io/github/stars/tao1256/Gemini-Direct-Android?style=for-the-badge&logo=github&color=F59E0B" alt="GitHub Stars">
+  </a>
+  <a href="https://github.com/tao1256/Gemini-Direct-Android/releases">
+    <img src="https://img.shields.io/github/downloads/tao1256/Gemini-Direct-Android/total?style=for-the-badge&color=10B981" alt="Downloads">
+  </a>
+  <a href="LICENSE">
+    <img src="https://img.shields.io/badge/License-MIT-6366F1?style=for-the-badge" alt="MIT License">
+  </a>
+</p>
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-3DA639?logo=opensourceinitiative&logoColor=white)](LICENSE)
-[![No GMS Required](https://img.shields.io/badge/GMS-Not%20Required-10B981?logo=android&logoColor=white)](#为什么选它--why-this-one)
-[![Latest release](https://img.shields.io/github/v/release/tao1256/Gemini-Direct-Android?logo=github&label=release)](https://github.com/tao1256/Gemini-Direct-Android/releases/latest)
-[![Android](https://img.shields.io/badge/Android-5.0%2B-3DDC84?logo=android&logoColor=white)](#从源码构建--build-from-source)
-[![Kotlin](https://img.shields.io/badge/Kotlin-2.0.21-7F52FF?logo=kotlin&logoColor=white)](https://kotlinlang.org/)
-[![Material Design 3](https://img.shields.io/badge/Material%20Design-3-6750A4?logo=materialdesign&logoColor=white)](https://m3.material.io/)
-[![Mihomo](https://img.shields.io/badge/MetaCubeX-mihomo%20v1.19.35-0F172A?logo=github&logoColor=white)](https://github.com/MetaCubeX/mihomo)
-[![Build APK](https://img.shields.io/github/actions/workflow/status/tao1256/Gemini-Direct-Android/build-apk.yml?label=build&logo=github)](https://github.com/tao1256/Gemini-Direct-Android/actions/workflows/build-apk.yml)
+<p>
+  <img src="https://img.shields.io/badge/Android-5.0%2B-3DDC84?logo=android&logoColor=white" alt="Android 5.0+">
+  <img src="https://img.shields.io/badge/GMS-Not%20Required-10B981" alt="No GMS">
+  <img src="https://img.shields.io/badge/Zero%20VPN%20Slot-ProxyController-0EA5E9" alt="Zero VPN">
+  <img src="https://img.shields.io/badge/Core-mihomo%20v1.19.35-111827" alt="Mihomo">
+  <img src="https://img.shields.io/github/actions/workflow/status/tao1256/Gemini-Direct-Android/build-apk.yml?label=CI&logo=github" alt="CI Status">
+</p>
+
+[📥 下载最新 APK](https://github.com/tao1256/Gemini-Direct-Android/releases/latest) · [⚡ 3 步快速上手](#-3-步快速上手) · [💻 手机连电脑 MCP 教程](docs/MCP_GUIDE.md) · [🛡️ 隐私与安全设计](#-安全与隐私红线)
 
 </div>
 
-> **一句话卖点 / One-liner**
-> - ✅ **无需谷歌框架（GMS）**：华为 / 鸿蒙及各类无 GMS 国产安卓手机直接安装即用；
-> - ✅ **官方 Gemini 无魔改、不封号**：原汁原味直连 `gemini.google.com` 官方网页端，不经任何第三方中转/API，安全稳定防封号；
-> - ✅ **无需手动开启代理，配置好后可直接点击使用**：首次导入自己的 Clash YAML 后永久免操心，把官方 `MetaCubeX/mihomo` 核心塞进 App 内部并用 WebView `ProxyController` 做进程级代理，**55 ms 冷启动、0 VPN 图标、0 系统影响、0 后台耗电**，以后直接点桌面图标或小组件秒开即问！
->
-> *No GMS required (works on Huawei / HarmonyOS and GMS-free devices) · Official unmodified `gemini.google.com` with zero third-party relay (safe against account bans) · No manual proxy toggling — configure your Clash YAML once, then tap the app icon or home widget for instant 55 ms startup, zero VPN icon, and zero background drain.*
+---
+
+## 🌟 为什么大家都在换它？
+
+用手机玩 Gemini，最烦的无非四件事：**没有谷歌框架装不上、每次提问前还得手动开代理软件、常驻 VPN 抢槽位又费电、传张手机照片转圈半分钟。**
+
+**Gemini Direct** 把这些痛点一次全部干掉：
+
+- ✅ **无需谷歌框架（GMS）**：华为 / 鸿蒙及所有国产安卓手机直接装、直接用，零依赖。
+- ✅ **无需 Google 会员也能用**：普通免费 Google 账号直接登录即可畅用官方 Gemini 网页版（有 Pro/Ultra 会员同样原生支持）。
+- ✅ **官方 Gemini 原版无魔改、不封号**：直连 `gemini.google.com` 官方原版页面，不经任何第三方 API 中转站，不改账号协议，安全稳健防风控。
+- ✅ **无需手动开启代理，配置好后可直接点击使用**：在设置里粘贴一次**订阅链接（URL）**或导入 **YAML**，以后彻底告别来回切 Clash——内置官方 `mihomo` 核心 **55 ms 秒启**，不占系统 VPN 槽位、状态栏无 VPN 图标、不影响手机其他 App，划掉即零耗电。
+- ✅ **桌面小组件打字即预热，点发送几乎零等待**：主屏点开极光小组件开始打字/选图时，后台已静默把内核和 Gemini 主页提前预热就绪，手指点发送瞬间直出；中途取消 10 秒自动释放，绝不常驻偷电。
+- ✅ **高清防糊大图秒传**：自动优化 `> 450 KB` 的大照片与长截图（普通照片 2560px / 长截图短边保护 1440px 防压扁文字 / 32-bit 零色带 / JPEG 88），6–10 MB 原图缩至 300–600 KB 提速 **10 倍**，文档与视频原样发送，设置内可一键开关。
+- ✅ **一键挂载自定义 `@MCP` 远程控电脑**：设置里填入你的 MCP 连接器名称（如 `我的电脑`、`助手`），点输入框左上角或小组件电脑图标 💻 即可秒挂对应 `@名称`，附保姆级 [MCP 连接教程](docs/MCP_GUIDE.md)。
 
 ---
 
-## 目录 · Table of Contents
+## ⚔️ 对比传统方案
 
-- [为什么选它 · Why this one](#为什么选它--why-this-one)
-- [核心亮点 · Highlights](#核心亮点--highlights)
-  - [1. 免开 Clash · 零系统 VPN（55 ms 秒启）](#1-免开-clash--零系统-vpn55-ms-秒启)
-  - [2. 三层智能防风控路由](#2-三层智能防风控路由)
-  - [3. 桌面极速提问小组件](#3-桌面极速提问小组件)
-  - [4. 高清防糊大图秒传](#4-高清防糊大图秒传默认开启可关)
-  - [5. OLED 真黑极光体验 & 零后台耗电](#5-oled-真黑极光体验--零后台耗电)
-  - [6. 严格安全红线与零隐私内置](#6-严格安全红线与零隐私内置)
-- [3 步快速上手 · Quick Start](#3-步快速上手--quick-start)
-- [安全与隐私设计 · Security & Privacy](#安全与隐私设计--security--privacy)
-- [从源码构建 · Build from Source](#从源码构建--build-from-source)
-- [上游致谢 · Credits](#上游致谢--credits)
-- [Star 呼吁 · Star the Repo](#star-呼吁--star-the-repo)
-
----
-
-## 为什么选它 · Why this one
-
-| 能力 / Capability | **本项目 v5.4** | 普通 WebView 套壳 | 系统 VPN / 常驻 Clash |
-| --- | --- | --- | --- |
-| 代理方式 | 内置官方 `MetaCubeX/mihomo` 核心 + WebView `ProxyController` | 无代理，依赖系统网络 | 全局 `VpnService` |
-| VPN 状态栏图标 | **无** | 无 | 有 |
-| 占用 Android 唯一 VPN 槽位 | **不占用** | 不占用 | 占用 |
-| 影响手机其他 App | **零影响**（仅本 App 的 WebView 走代理） | 无 | 全局流量与 DNS 受影响 |
-| 内核冷启动 | **55–58 ms**（实测） | — | 需手动开启 Clash |
-| 原生冷启动 | **340–392 ms**（实测） | 视实现而定 | — |
-| 节点筛选 | 导入 YAML 自动屏蔽 HK / MO / CN / RU，家宽优先 | 手动 | 手动 |
-| 桌面一键提问 | 主屏小组件 + 极光浮层 + 10 附件 + 涂鸦裁剪 + 语音 | — | — |
-| 大图上传 | > 450 KB 自动高保真压缩，提速约 10× | 原图直传 | — |
-| 后台耗电 | 2 秒冻结 JS 定时器 + 90 秒自动停核 | 常驻 | 常驻 |
+| 体验维度 | **Gemini Direct v5.5** | 普通网页套壳 | 常驻 Clash / 全局 VPN |
+| :--- | :--- | :--- | :--- |
+| **谷歌框架（GMS）** | **不需要**（华为/国产机直装） | 不需要 | 官方 App 强依赖 GMS |
+| **Google 会员要求** | **不需要**（免费账号直登） | 不需要 | 不需要 |
+| **需要手动开关代理吗** | **不需要**（一次配好，点击即用） | 每次手开 | 每次手开或常驻费电 |
+| **占用 Android VPN 槽位** | **不占用**（进程级 `ProxyController`） | 不占用 | 独占唯一槽位 |
+| **状态栏 VPN 图标 / 影响其他 App** | **0 图标 · 0 影响** | 无 | 有图标 · 影响全局网络 |
+| **代理启动速度（S20+ 实测）** | **55–58 ms** | — | 1.5–4 秒 |
+| **订阅导入方式** | **HTTPS 订阅链接（Clash/Base64）+ 本地 YAML** | 无 | 需在另一款软件维护 |
+| **桌面小组件极速提问** | **浮窗 + 后台静默预热 + 10 附件涂鸦裁剪** | 无 | 无 |
+| **手机原图上传速度** | **高清智能压缩（提速 ~10×，文字不糊）** | 原图慢传 | 原图慢传 |
+| **后台待机耗电** | **2s 冻 JS + 90s 停核 + 划掉零残留** | 视实现 | 后台常驻耗电 |
 
 ---
 
-## 核心亮点 · Highlights
+## ⚡ 3 步快速上手
 
-### 1. 免开 Clash · 零系统 VPN（55 ms 秒启）
+### 1. 下载安装
+前往 [Releases 最新版](https://github.com/tao1256/Gemini-Direct-Android/releases/latest) 下载 `Gemini-v5.5.apk`，直接安装（支持 Android 5.0+，主流 ARM64 机型自动启用内置核心）。
 
-- 内置**官方** [`MetaCubeX/mihomo`](https://github.com/MetaCubeX/mihomo) `v1.19.35` 的 ARM64 核心，构建时下载并强制校验 SHA-256，**不在仓库里提交二进制**。
-- 通过 AndroidX WebKit 的 `ProxyController` + `ProxyConfig` 只把**本 App 的 WebView** 指向 `127.0.0.1:<随机端口>`，**不创建 `VpnService`、不建 `tun0`**。
-- 因此：**不占 Android 唯一的 VPN 槽位、状态栏没有 VPN 图标、不影响手机上任何其他 App**，你原来的 Clash 想怎么用就怎么用。
-- 实测：**内核冷启动仅 55–58 ms**，**原生冷启动 340–392 ms**（进程与首帧冷启动计时）。
+### 2. 一次性配置订阅（以后再也不用手动开代理）
+1. 长按桌面 Gemini 图标 → 点 **「Gemini 设置」**（长按菜单仅保留 **发起新对话** 和 **Gemini 设置**，极简清爽）；
+2. 在顶部的 **「网络与专属代理」** 卡片中，二选一即可：
+   - 点 **「订阅链接导入」**：直接粘贴你的机场 `https://` 订阅链接（自动兼容标准 Clash YAML 与通用 Base64 / `vmess` / `vless` / `trojan` / `ss` / `hy2` 订阅，并记住链接支持一键更新）；
+   - 或点 **「导入 YAML 文件」**：从手机本地选择你的 Clash YAML 配置；
+3. 导入后自动解析并生成极简本地配置：**自动屏蔽香港 / 澳门 / 中国大陆 / 俄罗斯等 Gemini 不支持地区**，自动将**家宽住宅节点置顶首选**、其余主力设为 `lazy` 热备、按量备用节点零流量兜底。
 
-> English: the official MetaCubeX/mihomo core is embedded in-process and bound to a random loopback port; only this app's WebView is proxied through `ProxyController`. No `VpnService`, no VPN slot, no status-bar icon, no effect on other apps. Measured: core cold start 55–58 ms, native app cold start 340–392 ms.
+> 💡 如果你某天主动开了手机里的 Clash / VPN，App 会自动检测并让位给系统 VPN，互不打架；关掉系统 VPN 后自动切回内置核心。
 
-### 2. 三层智能防风控路由
-
-只要导入**你自己的 Clash YAML**，App 就会自动解析并生成一份最小化本地运行配置：
-
-- **自动屏蔽 Gemini 不支持地区**：识别并剔除香港 / 澳门 / 中国大陆 / 俄罗斯节点（中英文名称与国旗 emoji 均覆盖），避免导入后直接撞地区封锁。
-- **三层节点分档**：
-  1. **第一顺位主力**：名称命中「家宽 / 住宅 / 原生家宽」的节点自动置顶，最低 Google 风控概率；
-  2. **其余主力**：归入 `PRIMARY-AUTO`（`url-test`）并设为 `lazy: true`（**0 空闲探测**）热备；
-  3. **按量备用**：命中「备用 / 按量 / Backup / Metered」的节点归入 `BACKUP-AI`，`lazy: true`，**0 流量兜底**，只有主力全挂才会启用。
-- 只保留代理节点与域名规则，剥离 TUN、fake-ip、sniffer、Country.mmdb 与无关规则，解析快、内存小。
-
-> English: import your own Clash YAML and the app auto-filters HK/MO/CN/RU nodes, pins residential ("家宽") nodes as tier-1 primary, keeps other primaries in a `lazy: true` url-test group, and parks metered backup nodes in a `lazy: true` fallback group that burns zero bytes unless all primaries fail.
-
-### 3. 桌面极速提问小组件
-
-- 主屏小组件一键唤出**极光输入框**，不用先开 App。
-- 支持**连拍 / 多选附件（最多 10 个）**，带圆角缩略图条与文件卡片。
-- 缩略图可**点开放大**，内置**涂鸦与裁剪编辑**。
-- 支持**语音输入**（键盘 IME 语音键 / 系统语音）与**一键直发**。
-- 浮窗唤起的同时会在后台**静默预热内核**，点发送时几乎无等待。
-
-> English: home-screen widget pops a glowing quick-ask overlay, up to 10 attachments (camera / multi-select), tap-to-zoom thumbnails with doodle & crop editor, voice input and one-tap send — while silently pre-warming the embedded core in the background.
-
-### 4. 高清防糊大图秒传（默认开启，可关）
-
-- 自动压缩 **> 450 KB** 的大照片 / 长截图，**设置里可一键关闭**。
-- 普通照片长边压到 **2560 px**；长截图按**短边 1440 px** 且总像素上限控幅，**避免文字被压扁**。
-- 全程 **32-bit `ARGB_8888`** 处理，**零色带**；**EXIF 自动纠偏**（旋转 / 镜像一次矩阵合成）。
-- 输出 **JPEG 88**；6–10 MB 的照片可直降至 **300–600 KB**，上传提速约 **10 倍**。
-- **PDF / Office / 视频 / GIF / 动态 WebP 原样不动**，绝不误压。
-
-> English: photos and long screenshots above 450 KB are auto-compressed (standard photos 2560 px long edge, long screenshots 1440 px short edge), full 32-bit ARGB_8888 (no banding), EXIF-aware and saved at JPEG 88 — 6–10 MB photos drop to 300–600 KB, ~10× faster upload. PDFs, Office docs, videos, GIFs and animated WebP are untouched. On by default, toggleable.
-
-### 5. OLED 真黑极光体验 & 零后台耗电
-
-- **真黑 OLED 主题**：`#000000` 深色 + 防闪白加载过渡，状态栏 / 导航栏随主题与横竖屏自适应；支持**页面缩放**。
-- 切到后台 **2 秒冻结 WebView JS 定时器**（空闲后台路径），彻底消除后台唤醒；**90 秒自动停核**。
-- 在最近任务里**划掉 App 进程，内核随进程 cgroup 立即销毁，零残留、零后台耗电**。
-- 快速设置磁贴与通知栏快捷横幅（可选）均**锁屏隐藏、零后台常驻**。
-
-> English: true-black OLED theme with no white flash, page zoom, JS timer freezing 2 s after backgrounding, core auto-stop after 90 s idle, and complete teardown when the task is swiped away (the core dies with the process cgroup). Quick-settings tile and optional quick-ask bar do zero background work.
-
-### 6. 严格安全红线与零隐私内置
-
-- **APK 零硬编码代理节点 / 密码**：仓库与安装包内**没有任何代理服务器、账号或密码**，代理信息只来自你自己导入的 YAML。
-- 导入的配置私有保存在 `noBackupFilesDir`（**`0600` 权限**，`allowBackup="false"`，不进备份、不进 FileProvider）。
-- 内置核心只绑定 **`127.0.0.1` 随机端口**（`allow-lan: false`），启用 **Google / Gemini 域名白名单 + `MATCH,REJECT`**：本地其他 App 即使扫到端口也无法滥用。
-- 仓库不提交 `.apk` / `.keystore` / `.jks` / `local.properties` / 任何个人 YAML；`libmihomo.so` 由 CI 现场拉取并 SHA-256 校验。
-- 摄像头 / 麦克风权限只在 `gemini.google.com` 真正请求时才申请；`allowBackup="false"`，仅 HTTPS。
-
-> English: zero hardcoded proxy nodes or passwords in source or APK; imported YAML lives in `noBackupFilesDir` at mode 0600 with `allowBackup="false"`; the embedded core binds `127.0.0.1` on a random port with a Google/Gemini-only allowlist and `MATCH,REJECT` so no other local app can abuse it; no binaries or keystores are committed.
+### 3. 直接点开使用 & 添加桌面小组件
+- 返回主页登录你的 Google 免费账号即可开聊；
+- 长按手机桌面 → **小组件** → 添加 **「Gemini 快捷提问栏」**，随时一键弹窗打字、连拍/多图涂鸦编辑、语音输入或挂载 `@MCP`；
+- 后续有新版时，直接在设置页底部点 **「检查更新」** 即可直连本仓库一键下载覆盖升级，登录态与代理配置完整保留！
 
 ---
 
-## 3 步快速上手 · Quick Start
+## 💻 手机远程连接电脑（MCP）
 
-### ① 安装 APK
+想在手机上点一下电脑图标 💻，就让官方 Gemini 帮你查电脑文件、写文档、跑本地工具？
 
-前往 [Releases](https://github.com/tao1256/Gemini-Direct-Android/releases/latest) 下载 `Gemini-v5.4.apk`（或 Actions 里构建的 `app-debug.apk`），安装到 Android 5.0+ 设备。
-
-> Download the latest APK from Releases and install it on Android 5.0+.
-
-### ② 导入你自己的 Clash YAML
-
-1. 打开设置页（两种方式任选）：**长按桌面图标 → 快捷方式「Gemini 设置」**；或 **系统设置 → 应用 → Gemini → 点击旁边的齿轮**；
-2. 在设置页找到 **「内置专属代理核心（免 Clash）」**，打开开关 → 点 **「导入 Clash 配置（YAML）」**；
-3. 从文件选择器选中你的 Clash / Mihomo 订阅 YAML（≤ 2 MB）。
-
-导入后状态栏会显示识别到的节点数量，节点自动完成「去风险地区 + 家宽优先 + 按量兜底」编排。
-
-> Open Settings (long-press the launcher icon → "Gemini 设置", or system Settings → Apps → Gemini → gear icon) → embedded proxy core → toggle on → Import Clash config (YAML) → pick your own profile.
-
-### ③ 把小组件放上桌面
-
-长按主屏 → **小组件** → 找到 **「Gemini 快捷提问栏」** → 拖到桌面。点一下即可弹出极光输入框，打完字直接发送。
-
-> Long-press home → Widgets → "Gemini Quick Ask" → tap to pop the quick-ask overlay.
+- 在 **「Gemini 设置 → MCP 远程连接电脑」** 中填入你在网页版 Gemini 里起的连接器名字（默认 `我的电脑`，比如改为 `助手` 后点击电脑图标自动挂载 `@助手`，返回主页即时生效）；
+- 完整零基础接入步骤见：**[📖 手机端 Gemini 连接电脑 MCP 保姆级教程](docs/MCP_GUIDE.md)**。
 
 ---
 
-## 安全与隐私设计 · Security & Privacy
+## 🛡️ 安全与隐私红线
 
-| 设计点 / Design | 做法 / Implementation |
-| --- | --- |
-| 代理凭据零内置 | 源码与 APK 内无任何节点 / 服务器 / 密码；只解析用户导入的 YAML |
-| 配置存储 | `noBackupFilesDir/embedded_proxy/`，`0600`，`allowBackup="false"`，不进系统备份、不进 FileProvider |
-| 本地监听面 | `mixed-port` 绑定 `127.0.0.1`，`allow-lan: false`，**每次启动随机端口** |
-| 路由白名单 | Google / Gemini / OAuth / reCAPTCHA / GitHub 域名走代理，其余一律 `MATCH,REJECT` |
-| 系统 VPN | 完全不使用 `VpnService`，不抢 VPN 槽位、不显示 VPN 图标 |
-| 权限最小化 | 相机 / 麦克风仅在 `gemini.google.com` 请求时授予；仅 HTTPS；`allowBackup="false"` |
-| 仓库卫生 | `.gitignore` 排除 `*.apk` `*.aab` `*.keystore` `*.jks` `local.properties` `build/` `.gradle/` `.kotlin/` `*.yaml` `*.yml`（仅放行 `.github/workflows/*.yml`）与 `libmihomo.so` |
-| 供应链校验 | 构建时由 `scripts/fetch-mihomo.sh` / `.ps1` 下载官方核心，**强制 SHA-256 校验**，不通过即删除并退出 |
-| CI | Gradle wrapper 校验 + JDK 17 + Android SDK 34；签名 keystore 仅从 GitHub Secrets 解码，从不入库 |
-
-**Mihomo 核心 SHA-256（解压后 / decompressed）：**
-
-```text
-e46bfa99847ccfd88e68cd5b3afc522d90b132fd7b699ea92f4527ef13f86a79
-```
+| 维度 | 实现细节 |
+| :--- | :--- |
+| **零内置节点 / 零硬编码凭据** | 公开源码与发行 APK **不含任何代理服务器、账号或密码**，仅解析用户自己导入的配置。 |
+| **私有隔离存储** | 导入后的配置保存在 `noBackupFilesDir/embedded_proxy/`（`0600` 权限、`allowBackup="false"`，不进云备份、不进 FileProvider）。 |
+| **防本地端口滥用** | 内置 `mihomo` 仅监听 `127.0.0.1` 随机空闲端口（`allow-lan: false`），路由严格限定 Google / Gemini / GitHub 域名白名单 + **`MATCH,REJECT`**，本地其他 App 无法蹭网或滥用。 |
+| **反 SSRF 订阅拉取** | URL 订阅仅允许 `https://`，每跳重定向均校验目标 IP（拦截回环、私有内网、CGNAT、IPv4-mapped IPv6、NAT64、6to4），响应体严格限 2 MB，且绝不向日志打印订阅 Token。 |
+| **供应链可验证** | 仓库不提交 61 MB 二进制核心，构建时由 `scripts/fetch-mihomo.sh` / `.ps1` 从官方 Release 下载并**强制校验 SHA-256**（`e46bfa99847ccfd88e68cd5b3afc522d90b132fd7b699ea92f4527ef13f86a79`）。 |
 
 ---
 
-## 从源码构建 · Build from Source
+## 🛠️ 从源码构建 · Build from Source
 
-**环境要求：** JDK 17+、Android SDK platform 34 + build-tools 34.0.0、Gradle 8.5（wrapper 自带）、AGP 8.2.2、Kotlin 2.0.21。
+环境要求：JDK 17+、Android SDK 34（Build-Tools 34.0.0）。
 
 ```bash
 git clone https://github.com/tao1256/Gemini-Direct-Android.git
 cd Gemini-Direct-Android
 
-# 1) 拉取并校验官方 mihomo ARM64 核心（Linux / macOS / CI）
-bash scripts/fetch-mihomo.sh
+# 1. 下载并 SHA-256 校验官方 MetaCubeX/mihomo v1.19.35 ARM64 核心
+bash scripts/fetch-mihomo.sh        # Windows 请运行: powershell -ExecutionPolicy Bypass -File scripts/fetch-mihomo.ps1
 
-# 2) 构建 Debug APK
-chmod +x ./gradlew
+# 2. 编译 Debug APK
 ./gradlew assembleDebug
 ```
 
-Windows（PowerShell）：
-
-```powershell
-powershell -ExecutionPolicy Bypass -File scripts/fetch-mihomo.ps1
-.\gradlew.bat assembleDebug
-```
-
-- 两个脚本都会在已存在且哈希匹配时**自动跳过下载**，加 `--force` / `-Force` 可强制重新拉取。
-- 解压后的二进制输出到 `app/src/main/jniLibs/arm64-v8a/libmihomo.so`，**已被 `.gitignore` 忽略**，请勿提交。
-- 发布签名走环境变量或 `~/.gradle/gradle.properties`（`WEBMINI_KEYSTORE` 等），详见 [BUILD.md](BUILD.md)。
-
-> The embedded core is never committed. `scripts/fetch-mihomo.sh` / `.ps1` download the official `mihomo-android-arm64-v8-v1.19.35.gz`, decompress it, and refuse to install it unless the SHA-256 matches `e46bfa99…f86a79`.
+详细签名构建方式见 [BUILD.md](BUILD.md)。
 
 ---
 
-## 上游致谢 · Credits
+## 🙏 致谢与许可 · Credits & License
 
-- **[Webmini](https://github.com/MrHuaweiFan/webmini)** — MIT License，Copyright (c) 2024 Webmini。本项目的 WebView 壳、WebView 切换器与 Gemini 站点适配均源于此，衍生修改声明见 [LICENSE](LICENSE)。
-- **[MetaCubeX/mihomo](https://github.com/MetaCubeX/mihomo)** — GPL-3.0。内置代理核心来自其官方 Release，构建时按原样下载并校验 SHA-256，仓库不重新分发二进制。
-- **[WebGPT](https://github.com/MrHuaweiFan/WebGPT)** — Webmini 的上游 WebView 框架。
-- AndroidX / Material Components for Android — Apache-2.0。
-
-> This project is a derivative work of Webmini (MIT). The embedded proxy core is the official MetaCubeX/mihomo release (GPL-3.0), fetched and SHA-256 verified at build time and never committed.
+- **[Webmini](https://github.com/MrHuaweiFan/webmini)** & **[WebGPT](https://github.com/MrHuaweiFan/WebGPT)**（MIT License）—— 本项目的 WebView 壳与站点基础框架源自此。
+- **[MetaCubeX/mihomo](https://github.com/MetaCubeX/mihomo)**（GPL-3.0）—— 内置代理核心采用其官方未修改发行版，构建时下载校验，仓库不托管二进制。
+- 本项目源码以 **[MIT License](LICENSE)** 开源。
 
 ---
 
-## Star 呼吁 · Star the Repo
+<div align="center">
 
-如果这个项目帮你**甩掉了常驻的 Clash 和系统 VPN 图标**、让 Gemini 在手机上**一秒开问**，请点一个 ⭐ **Star** ——
-你的 Star 会让更多被「唯一 VPN 槽位」折磨的安卓用户看到它，也能让这个仓库持续更新。
+### ⭐ 觉得好用？顺手点个 Star 支持一下！
 
-> If this project freed you from an always-on Clash and the status-bar VPN icon, please **Star** ⭐ — it helps more Android users find it and keeps the repo alive.
+你的每一颗 ⭐ 都能帮助更多「没有谷歌框架 / 不想常驻 Clash」的安卓用户找到这个宝藏工具！
 
-[![Star this repo](https://img.shields.io/github/stars/tao1256/Gemini-Direct-Android?style=social)](https://github.com/tao1256/Gemini-Direct-Android/stargazers)
+<a href="https://github.com/tao1256/Gemini-Direct-Android/stargazers">
+  <img src="https://img.shields.io/github/stars/tao1256/Gemini-Direct-Android?style=social" alt="Star on GitHub">
+</a>
 
----
+<sub>免责声明：本项目为独立非官方第三方客户端，与 Google LLC 无任何关联，仅以 WebView 加载官方公开网站 <code>gemini.google.com</code>。本项目不提供任何代理服务，请仅使用合法拥有的网络凭据并遵守当地法律法规。</sub>
 
-## 免责声明 · Disclaimer
-
-本项目为**独立、非官方的第三方客户端**，与 Google 无任何关联、未获 Google 背书或赞助。
-App 仅以 WebView 加载公开网站 `gemini.google.com`，与通用浏览器行为一致。"Gemini" 是 Google LLC 的商标。
-代理核心仅在本机回环地址监听，请遵守你所在地区的法律法规与网络服务条款，**请仅使用你合法拥有的代理凭据**。
-
-> This is an independent, unofficial client, not affiliated with, endorsed by, or sponsored by Google. "Gemini" is a trademark of Google LLC. You are responsible for complying with the laws and terms applicable in your region and for using only proxy credentials you legally own.
+</div>

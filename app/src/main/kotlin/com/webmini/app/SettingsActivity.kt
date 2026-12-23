@@ -9,8 +9,11 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.text.InputType
 import android.util.Log
 import android.widget.Button
+import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
@@ -30,8 +33,10 @@ class SettingsActivity : Activity() {
     private lateinit var clashBgStopPermButton: Button
     private lateinit var embeddedProxyStatus: TextView
     private lateinit var embeddedProxySwitch: MaterialSwitch
+    private lateinit var embeddedProxyImportUrlButton: Button
     private lateinit var embeddedProxyImportButton: Button
     private lateinit var embeddedProxyClearButton: Button
+    private lateinit var mcpNameStatus: TextView
     private var suppressEmbeddedSwitchListener: Boolean = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -44,8 +49,7 @@ class SettingsActivity : Activity() {
 
         // Persists immediately; takes effect after "Apply & restart". Default ON since v4.6.
         bindPrefSwitch(R.id.webview_optimize_switch, App.PREF_WEBVIEW_OPTIMIZE, "Optimize WebView", App.DEFAULT_WEBVIEW_OPTIMIZE)
-        // Off by default. MainActivity re-reads it whenever the loading screen
-        // appears, so it applies on the next page load without a restart.
+        // Off by default. MainActivity re-reads it whenever the loading screen appears.
         bindPrefSwitch(R.id.loading_progress_switch, App.PREF_LOADING_PROGRESS, "Loading progress bar")
         findViewById<MaterialSwitch>(R.id.ios_ambient_switch).apply {
             isChecked = isIosAmbientEnabled()
@@ -68,6 +72,11 @@ class SettingsActivity : Activity() {
                 Log.i(TAG, "MCP quick chip -> $checked")
             }
         }
+        mcpNameStatus = findViewById(R.id.mcp_name_status)
+        findViewById<Button>(R.id.mcp_name_edit_button).setOnClickListener { showEditMcpNameDialog() }
+        findViewById<Button>(R.id.mcp_guide_button).setOnClickListener { openInBrowser(SiteConfig.MCP_GUIDE_URL) }
+        refreshMcpNameUi()
+
         findViewById<MaterialSwitch>(R.id.bg_notify_switch).apply {
             isChecked = isBackgroundNotifyEnabled()
             setOnCheckedChangeListener { _, checked ->
@@ -94,8 +103,10 @@ class SettingsActivity : Activity() {
                 Log.i(TAG, "Smart image compress -> $checked")
             }
         }
+
         embeddedProxyStatus = findViewById(R.id.embedded_proxy_status)
         embeddedProxySwitch = findViewById(R.id.embedded_proxy_switch)
+        embeddedProxyImportUrlButton = findViewById(R.id.embedded_proxy_import_url_button)
         embeddedProxyImportButton = findViewById(R.id.embedded_proxy_import_button)
         embeddedProxyClearButton = findViewById(R.id.embedded_proxy_clear_button)
         embeddedProxySwitch.isChecked = isEmbeddedProxyEnabled()
@@ -113,6 +124,7 @@ class SettingsActivity : Activity() {
             refreshEmbeddedProxyUi()
             Log.i(TAG, "Embedded proxy -> $checked")
         }
+        embeddedProxyImportUrlButton.setOnClickListener { showImportSubUrlDialog() }
         embeddedProxyImportButton.setOnClickListener { openYamlImportPicker() }
         embeddedProxyClearButton.setOnClickListener {
             embeddedProxyClearButton.isEnabled = false
@@ -145,8 +157,11 @@ class SettingsActivity : Activity() {
         updateStatus = findViewById(R.id.update_status)
         checkUpdateButton.setText(R.string.check_for_updates)
         checkUpdateButton.setOnClickListener { checkForUpdates() }
+        findViewById<Button>(R.id.open_github_button).setOnClickListener {
+            openInBrowser("https://github.com/${SiteConfig.RELEASES_REPO}")
+        }
 
-        findViewById<TextView>(R.id.about_version).text = appVersion
+        findViewById<TextView>(R.id.about_version).text = "v$appVersion"
 
         // The toggles persist on their own. This button restarts the process so
         // changes that need a fresh start (the optimize hook) take effect.
@@ -175,12 +190,106 @@ class SettingsActivity : Activity() {
         if (::embeddedProxyStatus.isInitialized) {
             refreshEmbeddedProxyUi()
         }
+        if (::mcpNameStatus.isInitialized) {
+            refreshMcpNameUi()
+        }
     }
 
     override fun onStop() {
         super.onStop()
         if (!isChangingConfigurations && !MainActivity.isCurrentlyForeground() && EmbeddedProxyManager.isRunning()) {
             EmbeddedProxyManager.scheduleIdleStop(15_000L)
+        }
+    }
+
+    private fun refreshMcpNameUi() {
+        val name = getMcpConnectorName()
+        mcpNameStatus.text = "当前挂载：@$name（点电脑图标自动挂载 @$name）"
+    }
+
+    private fun showEditMcpNameDialog() {
+        val d = resources.displayMetrics.density
+        val input = EditText(this).apply {
+            setText(getMcpConnectorName())
+            hint = "例如：我的电脑、助手"
+            isSingleLine = true
+            inputType = InputType.TYPE_CLASS_TEXT
+            setSelection(text.length)
+        }
+        val box = FrameLayout(this).apply {
+            setPadding((22 * d).toInt(), (10 * d).toInt(), (22 * d).toInt(), (4 * d).toInt())
+            addView(input)
+        }
+        MaterialAlertDialogBuilder(this)
+            .setTitle("自定义 MCP 挂载名称")
+            .setMessage("请填写你在网页版 Gemini 中为电脑 MCP 连接器设置的名称（留空则恢复默认「我的电脑」）：")
+            .setView(box)
+            .setPositiveButton("保存") { _, _ ->
+                val raw = input.text?.toString().orEmpty()
+                setMcpConnectorName(raw)
+                val saved = getMcpConnectorName()
+                refreshMcpNameUi()
+                LocalNotifier.syncQuickAskBanner(this, force = true)
+                Toast.makeText(this, "已设为 @$saved（返回主页即时生效）", Toast.LENGTH_SHORT).show()
+            }
+            .setNeutralButton("恢复默认") { _, _ ->
+                setMcpConnectorName(DEFAULT_MCP_NAME)
+                refreshMcpNameUi()
+                LocalNotifier.syncQuickAskBanner(this, force = true)
+                Toast.makeText(this, "已恢复默认 @$DEFAULT_MCP_NAME", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
+    private fun showImportSubUrlDialog() {
+        val d = resources.displayMetrics.density
+        val savedUrl = getEmbeddedProxySubUrl()
+        val input = EditText(this).apply {
+            setText(savedUrl)
+            hint = "粘贴 https:// 订阅链接（支持 Clash YAML / 通用 Base64）"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            maxLines = 4
+            setSelection(text.length)
+        }
+        val box = FrameLayout(this).apply {
+            setPadding((22 * d).toInt(), (10 * d).toInt(), (22 * d).toInt(), (4 * d).toInt())
+            addView(input)
+        }
+        MaterialAlertDialogBuilder(this)
+            .setTitle(if (savedUrl.isNotEmpty()) "更新 / 修改订阅链接" else "从订阅链接导入")
+            .setMessage("支持常见机场 Clash YAML 订阅以及通用 Base64 / 节点链接订阅（仅允许 https://）：")
+            .setView(box)
+            .setPositiveButton("导入并启动") { _, _ ->
+                val url = input.text?.toString()?.trim().orEmpty()
+                if (url.isEmpty()) {
+                    Toast.makeText(this, "请输入订阅链接", Toast.LENGTH_SHORT).show()
+                    return@setPositiveButton
+                }
+                startImportFromUrl(url)
+            }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
+    private fun setProxyImportControlsEnabled(enabled: Boolean) {
+        embeddedProxyImportUrlButton.isEnabled = enabled
+        embeddedProxyImportButton.isEnabled = enabled
+        embeddedProxyClearButton.isEnabled = enabled
+        embeddedProxySwitch.isEnabled = enabled
+    }
+
+    private fun startImportFromUrl(url: String) {
+        setProxyImportControlsEnabled(false)
+        embeddedProxyStatus.text = "正在拉取订阅并解析节点…"
+        val appCtx = applicationContext
+        kotlin.concurrent.thread(name = "import-proxy-sub-url", isDaemon = true) {
+            val res = ProxySubscriptionFetcher.importFromUrl(appCtx, url)
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                setProxyImportControlsEnabled(true)
+                handleProxyImportResult(appCtx, res)
+            }
         }
     }
 
@@ -203,51 +312,57 @@ class SettingsActivity : Activity() {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == REQUEST_IMPORT_PROXY_YAML && resultCode == RESULT_OK) {
             val uri = data?.data ?: return
-            embeddedProxyImportButton.isEnabled = false
+            setProxyImportControlsEnabled(false)
             embeddedProxyStatus.text = "正在解析并启动内置核心…"
             val appCtx = applicationContext
             kotlin.concurrent.thread(name = "import-proxy-yaml", isDaemon = true) {
                 val res = EmbeddedProxyConfig.importFromUri(appCtx, uri)
                 runOnUiThread {
                     if (isFinishing || isDestroyed) return@runOnUiThread
-                    embeddedProxyImportButton.isEnabled = true
-                    if (res.success) {
-                        setEmbeddedProxyEnabled(true)
-                        suppressEmbeddedSwitchListener = true
-                        embeddedProxySwitch.isChecked = true
-                        suppressEmbeddedSwitchListener = false
-                        requestReload()
-                        EmbeddedProxyManager.restartWithNewConfig(appCtx, applyToWebView = false) { started ->
-                            runOnUiThread {
-                                if (isFinishing || isDestroyed) return@runOnUiThread
-                                refreshEmbeddedProxyUi()
-                                val msg = if (started) {
-                                    "已导入 ${res.nodeCount} 个优选节点并启动内置核心！"
-                                } else {
-                                    "已导入 ${res.nodeCount} 个节点（${EmbeddedProxyManager.lastError ?: "返回主页后生效"}）"
-                                }
-                                Toast.makeText(this@SettingsActivity, msg, Toast.LENGTH_LONG).show()
-                            }
-                        }
-                    } else {
-                        refreshEmbeddedProxyUi()
-                        Toast.makeText(this@SettingsActivity, res.errorMessage ?: "导入失败", Toast.LENGTH_LONG).show()
-                    }
+                    setProxyImportControlsEnabled(true)
+                    handleProxyImportResult(appCtx, res)
                 }
             }
         }
     }
 
+    private fun handleProxyImportResult(appCtx: android.content.Context, res: EmbeddedProxyConfig.ImportResult) {
+        if (res.success) {
+            setEmbeddedProxyEnabled(true)
+            suppressEmbeddedSwitchListener = true
+            embeddedProxySwitch.isChecked = true
+            suppressEmbeddedSwitchListener = false
+            requestReload()
+            EmbeddedProxyManager.restartWithNewConfig(appCtx, applyToWebView = false) { started ->
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    refreshEmbeddedProxyUi()
+                    val msg = if (started) {
+                        "已导入 ${res.nodeCount} 个优选节点并启动内置核心！"
+                    } else {
+                        "已导入 ${res.nodeCount} 个节点（${EmbeddedProxyManager.lastError ?: "返回主页后生效"}）"
+                    }
+                    Toast.makeText(this@SettingsActivity, msg, Toast.LENGTH_LONG).show()
+                }
+            }
+        } else {
+            refreshEmbeddedProxyUi()
+            Toast.makeText(this@SettingsActivity, res.errorMessage ?: "导入失败", Toast.LENGTH_LONG).show()
+        }
+    }
+
     private fun refreshEmbeddedProxyUi() {
         val hasBin = EmbeddedProxyManager.hasCoreBinary(this)
-        val hasCfg = EmbeddedProxyConfig.hasConfig(this)
+        val hasCfg = EmbeddedProxyConfig.hasConfig(this) || EmbeddedProxyConfig.ensurePreloadedIfAvailable(this)
         val enabled = isEmbeddedProxyEnabled()
         val nodes = getEmbeddedProxyNodeCount()
         val src = getEmbeddedProxySourceName()
+        val hasSubUrl = getEmbeddedProxySubUrl().isNotEmpty()
+        embeddedProxyImportUrlButton.text = if (hasSubUrl) "更新订阅链接" else getString(R.string.embedded_proxy_import_url)
         embeddedProxyClearButton.visibility = if (hasCfg) android.view.View.VISIBLE else android.view.View.GONE
         embeddedProxyStatus.text = when {
             !hasBin -> "当前设备架构不支持内置核心（请使用外部 Clash Meta）"
-            !hasCfg -> "未导入配置 · 点下方导入 Clash YAML 即可免开 Clash 秒连"
+            !hasCfg -> "未导入配置 · 粘贴订阅链接或选 YAML 即可免开 Clash 秒连"
             !enabled -> "已停用 · 已存 $nodes 个节点（$src）"
             EmbeddedProxyManager.isRunning() -> "运行中 · $nodes 个优选节点（127.0.0.1:${EmbeddedProxyManager.activePort} · $src）"
             else -> "已就绪 · $nodes 个优选节点（$src · 返回主页自动启动）"
@@ -284,12 +399,6 @@ class SettingsActivity : Activity() {
         }
     }
 
-    /**
-     * Android 10+ shows the system's own "set as default assistant" dialog (the assistant
-     * role). Older versions, and a device that refuses the request, open the voice-input
-     * settings screen, which holds the assistant picker. The role dialog must be started
-     * for a result; the result itself is not needed.
-     */
     @Suppress("DEPRECATION")
     private fun openAssistantSettings() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -392,8 +501,6 @@ class SettingsActivity : Activity() {
         checkUpdateButton.isEnabled = false
         UpdateChecker.checkForUpdates(appVersion) { updateAvailable, latestVersion, releaseUrl, errorMessage ->
             runOnUiThread {
-                // The check can outlive the screen: showing a dialog on a finished activity
-                // throws WindowManager.BadTokenException.
                 if (isFinishing || isDestroyed) return@runOnUiThread
                 showUpdateResult(updateAvailable, latestVersion, releaseUrl, errorMessage)
             }
@@ -414,10 +521,10 @@ class SettingsActivity : Activity() {
             else -> {
                 updateStatus.text = getString(R.string.update_available, latestVersion)
                 MaterialAlertDialogBuilder(this)
-                    .setTitle("发现新版本")
-                    .setMessage("上游已有 v$latestVersion 版本。是否在浏览器中打开下载页？")
-                    .setPositiveButton("打开") { _, _ -> openInBrowser(releaseUrl) }
-                    .setNegativeButton("取消", null)
+                    .setTitle("发现新版本 v$latestVersion")
+                    .setMessage("GitHub 已有最新版 v$latestVersion，覆盖安装即可保留登录与代理配置。是否立即下载？")
+                    .setPositiveButton("立即下载") { _, _ -> openInBrowser(releaseUrl) }
+                    .setNegativeButton("稍后", null)
                     .show()
             }
         }
@@ -432,10 +539,10 @@ class SettingsActivity : Activity() {
         }
 
     private companion object {
-        const val TAG = "SettingsActivity"
+        const val TAG = SiteConfig.LOG_TAG
         const val REQUEST_ASSISTANT_ROLE = 1
         const val REQUEST_IMPORT_PROXY_YAML = 2
-        const val PAGE_ZOOM_RESET_PERCENT = 100
+        const val PAGE_ZOOM_RESET_PERCENT = DEFAULT_PAGE_ZOOM
         val PAGE_ZOOM_VALUES = intArrayOf(80, 85, 90, 95, 100, 105, 110)
     }
 }

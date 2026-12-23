@@ -11,6 +11,16 @@
   var AMBIENT_ID = 'gemini-ios-ambient-layer';
   var MCP_CHIP_ID = 'gemini-mcp-quick-chip';
   var MCP_CONNECTOR_NAME = '我的电脑';
+  function escapeRegex(s) {
+    return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }
+  function buildMcpInlineRegex(globalFlag) {
+    // Require leading "@" in plain-text fallback so short names like "助手" never delete normal prose!
+    return new RegExp('[\\u00A0 ]?@' + escapeRegex(MCP_CONNECTOR_NAME) + '[\\u200B\\u00A0 ]?', globalFlag ? 'g' : '');
+  }
+  function buildMcpTextareaRegex() {
+    return new RegExp('(?:^|\\s)@' + escapeRegex(MCP_CONNECTOR_NAME) + '(?:\\s|$)', 'g');
+  }
   var IDLE_SLEEP_MS = 10000;
   var SCROLL_SETTLE_MS = 160;
 
@@ -95,6 +105,15 @@
 
   window.__geminiSetMcpChip = function (enabled) {
     mcpChipEnabled = !!enabled;
+    syncMcpChip();
+  };
+
+  window.__geminiSetMcpName = function (name) {
+    var clean = typeof name === 'string'
+      ? name.replace(/[\r\n\t\u0000-\u001F]/g, '').trim().replace(/^[@＠]+/, '').trim().slice(0, 32)
+      : '';
+    MCP_CONNECTOR_NAME = clean || '我的电脑';
+    lastChipLabel = '';
     syncMcpChip();
   };
 
@@ -1755,8 +1774,12 @@
   function isMcpAlreadyMounted(editor) {
     if (!editor) return false;
     var text = (editor.value !== undefined ? editor.value : editor.textContent) || '';
-    if (text.indexOf(MCP_CONNECTOR_NAME) !== -1) return true;
-    // Also check mention chip elements inside the composer pill
+    if (text.indexOf('@' + MCP_CONNECTOR_NAME) !== -1) return true;
+    // Detect rendered official mention element (which may omit leading "@") without false-matching prose.
+    if (editor.tagName && editor.tagName.toLowerCase() !== 'textarea' && findExactMentionElement(editor)) {
+      return true;
+    }
+    // Also check external mention chip elements inside the composer pill
     if (markedComposer && markedComposer.isConnected) {
       var cText = markedComposer.textContent || '';
       if (cText.indexOf('@' + MCP_CONNECTOR_NAME) !== -1) return true;
@@ -1803,6 +1826,8 @@
       '.cdk-overlay-pane [role="menuitem"]'
     ].join(', ');
     var items = document.querySelectorAll(selectors);
+    var exactMatch = null;
+    var fallbackMatch = null;
     for (var i = 0; i < items.length; i++) {
       var el = items[i];
       if (!el || el.id === MCP_CHIP_ID) continue;
@@ -1813,17 +1838,27 @@
       if (!txt || txt.length > 180) continue;
       // Strict safety redline: never touch permission/consent/send buttons
       if (/(允许|拒绝|始终|Allow|Deny|Always|Send|发送)/i.test(txt)) continue;
-      if (txt.indexOf(MCP_CONNECTOR_NAME) !== -1) {
-        try {
-          el.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true }));
-        } catch (e) {}
-        try {
-          el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
-        } catch (e) {}
-        try { el.click(); } catch (e) {}
-        setTimeout(syncMcpChip, 120);
-        return true;
+      var firstToken = txt.split(/\s+/)[0];
+      if (txt === MCP_CONNECTOR_NAME || txt === '@' + MCP_CONNECTOR_NAME ||
+          firstToken === MCP_CONNECTOR_NAME || firstToken === '@' + MCP_CONNECTOR_NAME) {
+        exactMatch = el;
+        break;
       }
+      if (!fallbackMatch && txt.indexOf(MCP_CONNECTOR_NAME) !== -1) {
+        fallbackMatch = el;
+      }
+    }
+    var picked = exactMatch || fallbackMatch;
+    if (picked) {
+      try {
+        picked.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true }));
+      } catch (e) {}
+      try {
+        picked.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+      } catch (e) {}
+      try { picked.click(); } catch (e) {}
+      setTimeout(syncMcpChip, 120);
+      return true;
     }
     return false;
   }
@@ -1890,7 +1925,7 @@
       var tn;
       while ((tn = walker.nextNode())) {
         var raw = tn.nodeValue || '';
-        var m = raw.match(/[\u00A0 ]?@?我的电脑[\u200B\u00A0 ]?/);
+        var m = raw.match(buildMcpInlineRegex(false));
         if (m && m.index !== undefined) {
           var r = document.createRange();
           r.setStart(tn, m.index);
@@ -1924,7 +1959,7 @@
     if (editor.tagName && editor.tagName.toLowerCase() === 'textarea') {
       try {
         var v = editor.value || '';
-        editor.value = v.replace(/(?:^|\s)@?我的电脑(?:\s|$)/g, ' ').replace(/^\s+/, '');
+        editor.value = v.replace(buildMcpTextareaRegex(), ' ').replace(/^\s+/, '');
         editor.dispatchEvent(new Event('input', { bubbles: true }));
       } catch (e) {}
       setTimeout(syncMcpChip, 60);
@@ -1953,7 +1988,7 @@
     //    Focus + select mention + notify selectionchange, THEN wait 35ms so Lexical/Quill syncs
     //    its internal selection state before dispatching delete/beforeinput/Backspace!
     var rawFull = editor.textContent || '';
-    var cleanedFull = normalizeMentionText(rawFull.replace(/[\u00A0 ]?@?我的电脑[\u200B\u00A0 ]?/g, ' '));
+    var cleanedFull = normalizeMentionText(rawFull.replace(buildMcpInlineRegex(true), ' '));
     var isOnlyMention = !cleanedFull;
 
     function buildTargetRange() {
@@ -2122,7 +2157,7 @@
     chip = document.createElement('button');
     chip.id = MCP_CHIP_ID;
     chip.type = 'button';
-    chip.setAttribute('aria-label', '挂载 @我的电脑');
+    chip.setAttribute('aria-label', '挂载 @' + MCP_CONNECTOR_NAME);
 
     // Pure SVG DOM (Trusted-Types CSP safe, zero innerHTML)
     var svgNS = 'http://www.w3.org/2000/svg';
@@ -2218,7 +2253,7 @@
 
     var mounted = isMcpAlreadyMounted(findComposerEditor());
     var mountedStr = mounted ? '1' : '0';
-    var labelStr = mounted ? '取消挂载 @我的电脑' : '挂载 @我的电脑';
+    var labelStr = mounted ? ('取消挂载 @' + MCP_CONNECTOR_NAME) : ('挂载 @' + MCP_CONNECTOR_NAME);
     if (lastChipMounted !== mountedStr) {
       lastChipMounted = mountedStr;
       chip.setAttribute('data-mounted', mountedStr);
@@ -2250,7 +2285,7 @@
       var d = dialogs[i];
       if (!d || d.getBoundingClientRect().height < 20) continue;
       var t = d.textContent || '';
-      if (/(允许|拒绝|Allow|Deny)/i.test(t) && /(MCP|我的电脑|工具|连接器|tool|connector)/i.test(t)) {
+      if (/(允许|拒绝|Allow|Deny)/i.test(t) && (/(MCP|工具|连接器|tool|connector)/i.test(t) || t.indexOf(MCP_CONNECTOR_NAME) !== -1)) {
         return true;
       }
     }

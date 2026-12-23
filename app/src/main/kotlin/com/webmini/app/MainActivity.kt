@@ -33,6 +33,7 @@ import android.view.inputmethod.InputMethodManager
 import android.webkit.CookieManager
 import android.webkit.WebSettings
 import android.webkit.WebView
+import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.core.app.RemoteInput
 import androidx.core.content.ContextCompat
@@ -97,6 +98,9 @@ class MainActivity : Activity() {
     private var lastSyncedSaver: Boolean? = null
     private var lastSyncedActive: Boolean? = null
     private var lastSyncedMcpChip: Boolean? = null
+    private var lastSyncedMcpName: String? = null
+    private var adoptedContextWrapper: android.content.MutableContextWrapper? = null
+    private var adoptedBridge: DelegatingWebAppBridge? = null
     private var pendingQuickAskText: String? = null
     private var pendingQuickAskMountMcp = false
     private var pendingQuickAskAutoFocus = false
@@ -182,8 +186,32 @@ class MainActivity : Activity() {
         lastPersistedDark = pageDark
         registerPowerSaveReceiver()
 
-        webView = findViewById(R.id.activity_main_webview)
-        rootLayout = webView.parent as ViewGroup
+        val container = findViewById<FrameLayout>(R.id.webview_container)
+        val adoptedHandle = if (savedInstanceState == null) WebViewPrewarmer.takeFor(this) else null
+        if (adoptedHandle != null) {
+            adoptedContextWrapper = adoptedHandle.contextWrapper
+            adoptedBridge = adoptedHandle.bridge
+            webView = adoptedHandle.webView.apply {
+                isFocusable = true
+                isFocusableInTouchMode = true
+                layoutParams = FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                )
+            }
+            adoptedHandle.bridge.delegate = WebAppBridge(this, webView)
+            container.addView(webView, 0)
+        } else {
+            WebViewPrewarmer.releaseUnused("cold-non-adopted")
+            webView = WebView(this).apply {
+                layoutParams = FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                )
+            }
+            container.addView(webView, 0)
+        }
+        rootLayout = container
         loadingScreen = LoadingScreen(this)
         // Bar visibility follows the Settings toggle; re-synced whenever the loading screen appears.
         loadingScreen.syncProgressBar()
@@ -202,7 +230,7 @@ class MainActivity : Activity() {
         loadingScreen.startLogoAnimation()
 
         // Also called again if the renderer ever dies (see recreateMainWebView).
-        setupMainWebView()
+        setupMainWebView(skipDocumentStartScripts = adoptedHandle != null)
 
         CacheCleaner.sweep(this)
         WelcomeDialog.showIfNeeded(this)
@@ -226,8 +254,33 @@ class MainActivity : Activity() {
             restoredUrl != null -> restoredUrl
             else -> SiteConfig.HOME_URL
         }
-        if (useEmbeddedEarly) {
-            // Core was launched before setContentView (~80ms); apply ProxyController and navigate immediately.
+        val targetIsHome = initialTargetUrl == SiteConfig.HOME_URL
+        val prewarmUrl = webView.url ?: ""
+        val prewarmHasNonBlankUrl = prewarmUrl.isNotBlank() && prewarmUrl != "about:blank"
+        val prewarmAdoptedReady = adoptedHandle != null && targetIsHome && !adoptedHandle.loadFailed &&
+            (adoptedHandle.pageFinished || (adoptedHandle.loadStarted && webView.progress >= 100 && prewarmHasNonBlankUrl))
+        val prewarmAdoptedLoading = adoptedHandle != null && targetIsHome && !adoptedHandle.loadFailed && adoptedHandle.loadStarted && !prewarmAdoptedReady
+
+        if (prewarmAdoptedReady) {
+            // Pre-warmed WebView already finished loading (Gemini home, sign-in, or challenge): show immediately!
+            webClients.onAdoptedPrewarmedPage(webView, prewarmUrl.ifEmpty { SiteConfig.HOME_URL })
+        } else if (prewarmAdoptedLoading) {
+            // Pre-warmed WebView is already mid-flight loading: let it finish without restarting!
+            Log.i(TAG, "Adopting in-flight prewarmed Gemini home load")
+            webView.postDelayed({
+                if (!isFinishing && !isDestroyed && !initialLoadComplete && !webClients.mainFrameLoadFailed) {
+                    val cur = webView.url ?: ""
+                    if (cur.isNotBlank() && cur != "about:blank" && webView.progress >= 100) {
+                        webClients.onAdoptedPrewarmedPage(webView, cur)
+                    } else if (cur.isBlank() || cur == "about:blank") {
+                        ensureProxyReadyThen(fallbackUrlForAutoClash = initialTargetUrl) {
+                            webView.loadSiteUrl(initialTargetUrl)
+                        }
+                    }
+                }
+            }, 3_500L)
+        } else if (useEmbeddedEarly) {
+            // Core was launched before setContentView (~55ms); apply ProxyController and navigate immediately.
             ensureProxyReadyThen(
                 fallbackUrlForAutoClash = initialTargetUrl,
                 onReady = { webView.loadSiteUrl(initialTargetUrl) },
@@ -606,6 +659,8 @@ class MainActivity : Activity() {
         pendingQuickAskAction = null
         pendingQuickAskAttachReady = false
         share.markShareActive()
+        // Ensure the latest custom MCP connector name is pushed to JS before any prefill/mount runs.
+        syncRuntimeStateToWebView(view, force = true)
 
         if (widgetAction != null) {
             val jsAction = JSONObject.quote(widgetAction)
@@ -792,6 +847,7 @@ class MainActivity : Activity() {
                 LocalNotifier.cancelAll(this)
                 LocalNotifier.syncQuickAskBanner(this)
                 GeminiWidgetProvider.refreshAll(this)
+                RecentShortcuts.recordVisit(this, null, null)
             }
             false
         }
@@ -989,12 +1045,14 @@ class MainActivity : Activity() {
      * Wires up the main WebView: the initial instance from the layout, or the
      * fresh one after a renderer crash.
      */
-    private fun setupMainWebView() {
-        configureWebView(webView.settings)
+    private fun setupMainWebView(skipDocumentStartScripts: Boolean = false) {
+        configureWebView(webView.settings, skipJavascriptInterface = skipDocumentStartScripts)
         webClients.attachTo(webView)
         downloads.attachTo(webView)
         imageActions.attachTo(webView)
-        PageScripts.installAtDocumentStart(webView)
+        if (!skipDocumentStartScripts) {
+            PageScripts.installAtDocumentStart(webView)
+        }
         applyRendererPriority(foreground = true)
         // Warm Safe Browsing asynchronously here (after passesWebViewPreLaunchChecks & early Clash boot)
         // so it never blocks App.onCreate() or breaks CrashTracker recovery!
@@ -1008,6 +1066,10 @@ class MainActivity : Activity() {
     /** Replaces a dead main WebView with a fresh one (renderer crash path). */
     internal fun recreateMainWebView() {
         val dead = webView
+        adoptedBridge?.delegate = null
+        adoptedBridge = null
+        adoptedContextWrapper?.baseContext = applicationContext
+        adoptedContextWrapper = null
         webClients.cancelPendingCallbacks(dead)
         clearRuntimeSyncCache()
         try {
@@ -1036,7 +1098,7 @@ class MainActivity : Activity() {
     }
 
     @SuppressLint("SetJavaScriptEnabled")
-    private fun configureWebView(settings: WebSettings) {
+    private fun configureWebView(settings: WebSettings, skipJavascriptInterface: Boolean = false) {
         settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
@@ -1082,7 +1144,9 @@ class MainActivity : Activity() {
         // chrome://inspect only in experimental builds, never in release.
         if (BuildConfig.EXPERIMENTAL) WebView.setWebContentsDebuggingEnabled(true)
 
-        webView.addJavascriptInterface(WebAppBridge(this, webView), WebAppBridge.NAME)
+        if (!skipJavascriptInterface) {
+            webView.addJavascriptInterface(WebAppBridge(this, webView), WebAppBridge.NAME)
+        }
     }
 
     /**
@@ -1192,14 +1256,16 @@ class MainActivity : Activity() {
         lastSyncedSaver = null
         lastSyncedActive = null
         lastSyncedMcpChip = null
+        lastSyncedMcpName = null
     }
 
-    /** Pushes ambient, power-saver, MCP chip, and foreground active state to the live WebView without reloading. */
+    /** Pushes ambient, power-saver, MCP chip/name, and foreground active state to the live WebView without reloading. */
     internal fun syncRuntimeStateToWebView(view: WebView, force: Boolean = false) {
         val ambient = isIosAmbientEnabled()
         val saver = isEffectivePowerSaver()
         val active = isForeground
         val mcpChip = isMcpChipEnabled()
+        val mcpName = getMcpConnectorName()
         val sb = StringBuilder()
         if (force || lastSyncedAmbient != ambient) {
             sb.append("window.__geminiSetAmbient&&window.__geminiSetAmbient(").append(ambient).append(");")
@@ -1216,6 +1282,10 @@ class MainActivity : Activity() {
         if (force || lastSyncedMcpChip != mcpChip) {
             sb.append("window.__geminiSetMcpChip&&window.__geminiSetMcpChip(").append(mcpChip).append(");")
             lastSyncedMcpChip = mcpChip
+        }
+        if (force || lastSyncedMcpName != mcpName) {
+            sb.append("window.__geminiSetMcpName&&window.__geminiSetMcpName(").append(JSONObject.quote(mcpName)).append(");")
+            lastSyncedMcpName = mcpName
         }
         if (sb.isEmpty()) return
         try {
@@ -1440,6 +1510,10 @@ class MainActivity : Activity() {
         pendingQuickAskAction = null
         pendingQuickAskAttachReady = false
         pendingQuickAskAttachLoading = false
+        adoptedBridge?.delegate = null
+        adoptedBridge = null
+        adoptedContextWrapper?.baseContext = applicationContext
+        adoptedContextWrapper = null
         if (activeInstance?.get() === this) activeInstance = null
         super.onDestroy()
     }
@@ -1467,6 +1541,12 @@ class MainActivity : Activity() {
 
         @Volatile
         private var activeInstance: WeakReference<MainActivity>? = null
+
+        /** True when MainActivity is currently alive (foreground or background). */
+        fun isAlive(): Boolean {
+            val act = activeInstance?.get() ?: return false
+            return !act.isFinishing && !act.isDestroyed
+        }
 
         /** True when MainActivity is currently alive and in foreground. */
         fun isCurrentlyForeground(): Boolean {

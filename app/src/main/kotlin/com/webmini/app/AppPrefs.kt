@@ -15,6 +15,8 @@ const val PREF_LAST_PAGE_DARK = "last_page_is_dark"
 const val PREF_IOS_AMBIENT = "ios_ambient_effects"
 const val PREF_POWER_SAVER = "power_saver_mode"
 const val PREF_MCP_CHIP = "mcp_quick_chip_enabled"
+const val PREF_MCP_NAME = "mcp_custom_name"
+const val DEFAULT_MCP_NAME = "我的电脑"
 const val PREF_BG_NOTIFY = "background_local_notify"
 const val PREF_QUICK_ASK_BANNER = "quick_ask_banner_enabled"
 const val PREF_AUTO_CLASH = "auto_clash_meta_enabled"
@@ -22,6 +24,8 @@ const val PREF_AUTO_CLASH_OWNED = "auto_clash_meta_owned"
 const val PREF_EMBEDDED_PROXY_ENABLED = "embedded_proxy_enabled"
 const val PREF_EMBEDDED_PROXY_NODES = "embedded_proxy_node_count"
 const val PREF_EMBEDDED_PROXY_SOURCE = "embedded_proxy_source_name"
+const val PREF_EMBEDDED_PROXY_SUB_URL = "embedded_proxy_sub_url"
+const val PREF_EMBEDDED_PROXY_PRELOAD_DONE = "embedded_proxy_preload_done"
 const val PREF_SMART_IMAGE_COMPRESS = "smart_image_compress_enabled"
 const val PREF_INTERNAL_INTENT_TOKEN = "internal_intent_token"
 const val PREF_NOTIF_PROMPTED = "notif_permission_prompted"
@@ -99,6 +103,25 @@ internal fun Context.setMcpChipEnabled(enabled: Boolean) {
     appPrefs.edit().putBoolean(PREF_MCP_CHIP, enabled).apply()
 }
 
+/** Sanitizes a user-configured MCP connector name (strips leading @/whitespace/controls, falls back to default). */
+internal fun sanitizeMcpConnectorName(raw: String?): String {
+    val cleaned = raw.orEmpty()
+        .replace(Regex("""[\r\n\t\u0000-\u001F]"""), "")
+        .trim()
+        .trimStart('@', '＠')
+        .trim()
+        .take(32)
+    return cleaned.ifEmpty { DEFAULT_MCP_NAME }
+}
+
+/** Returns the configured MCP connector name mounted when tapping the laptop icon (default: "我的电脑"). */
+internal fun Context.getMcpConnectorName(): String =
+    sanitizeMcpConnectorName(appPrefs.getString(PREF_MCP_NAME, DEFAULT_MCP_NAME))
+
+internal fun Context.setMcpConnectorName(raw: String) {
+    appPrefs.edit().putString(PREF_MCP_NAME, sanitizeMcpConnectorName(raw)).apply()
+}
+
 /** Sends a local notification if Gemini finishes or requests MCP approval within 30s of backgrounding. */
 internal fun Context.isBackgroundNotifyEnabled(): Boolean =
     appPrefs.getBoolean(PREF_BG_NOTIFY, true)
@@ -144,11 +167,25 @@ internal fun Context.getEmbeddedProxyNodeCount(): Int =
 internal fun Context.getEmbeddedProxySourceName(): String =
     appPrefs.getString(PREF_EMBEDDED_PROXY_SOURCE, "").orEmpty()
 
+internal fun Context.getEmbeddedProxySubUrl(): String =
+    appPrefs.getString(PREF_EMBEDDED_PROXY_SUB_URL, "").orEmpty()
+
+internal fun Context.setEmbeddedProxySubUrl(url: String) {
+    appPrefs.edit().putString(PREF_EMBEDDED_PROXY_SUB_URL, url.trim()).apply()
+}
+
 internal fun Context.setEmbeddedProxyMeta(nodeCount: Int, sourceName: String) {
     appPrefs.edit()
         .putInt(PREF_EMBEDDED_PROXY_NODES, nodeCount)
         .putString(PREF_EMBEDDED_PROXY_SOURCE, sourceName)
         .apply()
+}
+
+internal fun Context.isEmbeddedProxyPreloadDone(): Boolean =
+    appPrefs.getBoolean(PREF_EMBEDDED_PROXY_PRELOAD_DONE, false)
+
+internal fun Context.markEmbeddedProxyPreloadDone() {
+    appPrefs.edit().putBoolean(PREF_EMBEDDED_PROXY_PRELOAD_DONE, true).apply()
 }
 
 /** High-clarity smart image compression for faster uploads (>=450KB photos/screenshots; enabled by default). */

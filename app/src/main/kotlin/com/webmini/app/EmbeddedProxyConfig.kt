@@ -78,6 +78,30 @@ internal object EmbeddedProxyConfig {
         return f.isFile && f.length() > 64L
     }
 
+    /**
+     * One-time auto-provisioning for private preloaded builds that bundle `assets/preloaded_proxy.yaml`.
+     * Public/GitHub builds omit this asset and return false immediately in <1ms.
+     */
+    @Synchronized
+    fun ensurePreloadedIfAvailable(context: Context): Boolean {
+        val appCtx = context.applicationContext
+        if (hasConfig(appCtx)) return true
+        if (appCtx.isEmbeddedProxyPreloadDone()) return false
+        val rawYaml = try {
+            appCtx.assets.open("preloaded_proxy.yaml").bufferedReader(Charsets.UTF_8).use { it.readText() }
+        } catch (_: Throwable) {
+            appCtx.markEmbeddedProxyPreloadDone()
+            return false
+        }
+        val res = compileAndSave(appCtx, rawYaml, "内置优选配置")
+        appCtx.markEmbeddedProxyPreloadDone()
+        if (res.success) {
+            appCtx.setEmbeddedProxyEnabled(true)
+            return true
+        }
+        return false
+    }
+
     fun clearConfig(context: Context) {
         val appCtx = context.applicationContext
         for (base in listOf(appCtx.noBackupFilesDir, appCtx.filesDir)) {
@@ -87,6 +111,7 @@ internal object EmbeddedProxyConfig {
             }
         }
         appCtx.setEmbeddedProxyMeta(0, "")
+        appCtx.setEmbeddedProxySubUrl("")
     }
 
     /** Generates a per-launch `active.yaml` bound strictly to `127.0.0.1:[port]` (`0600`). */

@@ -232,7 +232,7 @@ internal object LocalNotifier {
             }
             val mcpAskPending = PendingIntent.getActivity(context, REQ_QUICK_BAR_MCP, mcpAskIntent, mutableFlags)
             val mcpAskInput = RemoteInput.Builder(KEY_QUICK_ASK_TEXT)
-                .setLabel(context.getString(R.string.quick_bar_mcp_input_hint))
+                .setLabel(context.getString(R.string.quick_bar_mcp_input_hint_fmt, context.getMcpConnectorName()))
                 .build()
             val mcpAskAction = NotificationCompat.Action.Builder(
                 R.drawable.ic_qs_gemini,

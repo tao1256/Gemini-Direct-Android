@@ -151,6 +151,8 @@ internal class LoadingScreen(private val activity: MainActivity) {
 
     fun onDomReady() {
         if (activity.isFinishing || activity.initialLoadComplete || activity.webClients.mainFrameLoadFailed) return
+        // Force-sync runtime preferences (especially custom MCP connector name) BEFORE dispatching pending Quick-Ask!
+        activity.webViewOrNull?.let { activity.syncRuntimeStateToWebView(it, force = true) }
         hideNow()
         activity.share.kickPendingSharePipelines()
         activity.dispatchPendingQuickAsk()

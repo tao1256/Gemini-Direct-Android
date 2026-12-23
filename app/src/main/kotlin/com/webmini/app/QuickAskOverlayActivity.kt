@@ -96,10 +96,15 @@ class QuickAskOverlayActivity : Activity() {
         attachScroll = findViewById(R.id.quick_overlay_attach_scroll)
         attachList = findViewById(R.id.quick_overlay_attach_list)
         attachBtn = findViewById(R.id.quick_overlay_attach)
-        // Silently pre-warm the in-app embedded Mihomo core while the user types/attaches (0 focus impact!).
+        // Silently pre-warm embedded Mihomo core immediately, then warm headless WebView after IME settles (0 focus impact!).
         if (EmbeddedProxyManager.shouldUseEmbedded(this)) {
             EmbeddedProxyManager.ensureStarted(applicationContext, applyToWebView = false)
         }
+        container.postDelayed({
+            if (!isFinishing && !isDestroyed && !submittedToMain) {
+                WebViewPrewarmer.prewarmForQuickAsk(applicationContext)
+            }
+        }, 260L)
         val card = findViewById<View>(R.id.quick_overlay_card)
         input = findViewById(R.id.quick_overlay_input)
         input.setHorizontallyScrolling(false)
@@ -640,7 +645,7 @@ class QuickAskOverlayActivity : Activity() {
         if (mountMcp) {
             mcpBtn.setBackgroundResource(R.drawable.bg_quick_overlay_mcp_active)
             mcpIcon.setImageResource(R.drawable.ic_laptop_mcp_active)
-            input.setHint(R.string.quick_bar_mcp_input_hint)
+            input.hint = getString(R.string.quick_bar_mcp_input_hint_fmt, getMcpConnectorName())
         } else {
             mcpBtn.setBackgroundResource(R.drawable.bg_quick_bar_mcp)
             mcpIcon.setImageResource(R.drawable.ic_laptop_mcp)
@@ -725,7 +730,8 @@ class QuickAskOverlayActivity : Activity() {
 
     override fun onDestroy() {
         if (!submittedToMain && !MainActivity.isCurrentlyForeground()) {
-            // Unconditionally schedule idle stop so Back/Home cancel or cancel during <80ms warmup never leaks the core.
+            // Unconditionally schedule idle stop & release prewarmed WebView so Back/Home cancel leaves 0 drain.
+            WebViewPrewarmer.scheduleReleaseAfterCancel()
             EmbeddedProxyManager.scheduleIdleStop(10_000L)
         }
         runCatching { activeEditorDialog?.dismiss() }

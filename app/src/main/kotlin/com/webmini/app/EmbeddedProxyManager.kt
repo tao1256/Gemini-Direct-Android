@@ -91,7 +91,9 @@ internal object EmbeddedProxyManager {
      */
     fun shouldUseEmbedded(context: Context): Boolean {
         if (!context.isEmbeddedProxyEnabled()) return false
-        if (!EmbeddedProxyConfig.hasConfig(context)) return false
+        if (!EmbeddedProxyConfig.hasConfig(context) && !EmbeddedProxyConfig.ensurePreloadedIfAvailable(context)) {
+            return false
+        }
         if (!hasCoreBinary(context)) return false
         if (ClashAutoBridge.isVpnActive(context)) return false
         return true

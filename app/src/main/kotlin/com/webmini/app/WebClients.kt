@@ -280,6 +280,21 @@ internal class WebClients(private val activity: MainActivity) {
         }
     }
 
+    /**
+     * Called when [MainActivity] adopts a pre-warmed [WebView] that already finished loading
+     * Gemini home while the user typed in [QuickAskOverlayActivity].
+     */
+    internal fun onAdoptedPrewarmedPage(view: WebView, url: String) {
+        mainFrameLoadFailed = false
+        updateMainFrameAllowed(url)
+        rememberSiteUrl(url)
+        CrashTracker.reset()
+        injectAllOverrides(view, url)
+        // Do NOT set initialLoadComplete=true before hideNow(); hideNow() itself checks and sets it!
+        activity.loadingScreen.hideNow()
+        activity.dispatchPendingQuickAsk()
+    }
+
     /** onPageFinished fallback, and re-injection after SPA navigations. */
     private fun injectAllOverrides(view: WebView, url: String?) {
         // Main WebView only: the watcher must never run in OAuth or share popups.
