@@ -4,9 +4,9 @@
 
 # Gemini Direct for Android
 
-**无需谷歌框架 · 无需 Google 会员 · 官方原版无魔改不封号 · 无需手动开代理，一次配好直接点开秒用**
+**无需谷歌框架 · 无需 Google 会员（免费可用，有会员可用更好模型） · 官方原版无魔改不封号 · 无需手动开代理，一次配好直接点开秒用**
 
-*No GMS Required · Free Google Account Ready · Official Unmodified Gemini (Ban-Safe) · Configure Once, Tap & Go*
+*No GMS Required · Free Google Account Ready (Pro/Ultra unlocks stronger models) · Official Unmodified Gemini (Ban-Safe) · Configure Once, Tap & Go*
 
 <p>
   <a href="https://github.com/tao1256/Gemini-Direct-Android/releases/latest">
@@ -44,7 +44,7 @@
 **Gemini Direct** 把这些痛点一次全部干掉：
 
 - ✅ **无需谷歌框架（GMS）**：华为 / 鸿蒙及所有国产安卓手机直接装、直接用，零依赖。
-- ✅ **无需 Google 会员也能用**：普通免费 Google 账号直接登录即可畅用官方 Gemini 网页版（有 Pro/Ultra 会员同样原生支持）。
+- ✅ **无需 Google 会员也能用（有会员可使用更好的模型）**：普通免费 Google 账号直接登录即可畅用官方 Gemini 网页版；如果你开通了 Google AI Pro / Ultra 会员，同样原生解锁全部更强旗舰模型与更高额度。
 - ✅ **官方 Gemini 原版无魔改、不封号**：直连 `gemini.google.com` 官方原版页面，不经任何第三方 API 中转站，不改账号协议，安全稳健防风控。
 - ✅ **无需手动开启代理，配置好后可直接点击使用**：在设置里粘贴一次**订阅链接（URL）**或导入 **YAML**，以后彻底告别来回切 Clash——内置官方 `mihomo` 核心 **55 ms 秒启**，不占系统 VPN 槽位、状态栏无 VPN 图标、不影响手机其他 App，划掉即零耗电。
 - ✅ **桌面小组件打字即预热，点发送几乎零等待**：主屏点开极光小组件开始打字/选图时，后台已静默把内核和 Gemini 主页提前预热就绪，手指点发送瞬间直出；中途取消 10 秒自动释放，绝不常驻偷电。
