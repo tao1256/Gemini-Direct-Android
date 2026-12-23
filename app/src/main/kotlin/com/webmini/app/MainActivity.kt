@@ -114,6 +114,7 @@ class MainActivity : Activity() {
     internal var autoClashSilentRetried = false
     private var clashAutoStartGraceUntilMs = 0L
     private var lastPauseCookieFlushMs = 0L
+    private var domHealthReloadScheduled = false
 
     internal fun isWaitingForAutoClash(): Boolean =
         pendingAutoClashUrl != null || SystemClock.elapsedRealtime() < clashAutoStartGraceUntilMs
@@ -262,16 +263,21 @@ class MainActivity : Activity() {
         val prewarmAdoptedLoading = adoptedHandle != null && targetIsHome && !adoptedHandle.loadFailed && adoptedHandle.loadStarted && !prewarmAdoptedReady
 
         if (prewarmAdoptedReady) {
-            // Pre-warmed WebView already finished loading (Gemini home, sign-in, or challenge): show immediately!
+            // Pre-warmed WebView already finished loading: sync layout, verify #app-root health & show!
+            webView.requestLayout()
+            webView.evaluateJavascript("try{window.dispatchEvent(new Event('resize'));}catch(e){}", null)
             webClients.onAdoptedPrewarmedPage(webView, prewarmUrl.ifEmpty { SiteConfig.HOME_URL })
+            verifyDomHealthOrReload(webView, fallbackUrl = SiteConfig.HOME_URL, delayMs = 250L)
         } else if (prewarmAdoptedLoading) {
             // Pre-warmed WebView is already mid-flight loading: let it finish without restarting!
             Log.i(TAG, "Adopting in-flight prewarmed Gemini home load")
+            webView.requestLayout()
             webView.postDelayed({
                 if (!isFinishing && !isDestroyed && !initialLoadComplete && !webClients.mainFrameLoadFailed) {
                     val cur = webView.url ?: ""
                     if (cur.isNotBlank() && cur != "about:blank" && webView.progress >= 100) {
                         webClients.onAdoptedPrewarmedPage(webView, cur)
+                        verifyDomHealthOrReload(webView, fallbackUrl = SiteConfig.HOME_URL, delayMs = 250L)
                     } else if (cur.isBlank() || cur == "about:blank") {
                         ensureProxyReadyThen(fallbackUrlForAutoClash = initialTargetUrl) {
                             webView.loadSiteUrl(initialTargetUrl)
@@ -492,6 +498,7 @@ class MainActivity : Activity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        domHealthReloadScheduled = false
         if (consumeQuickAskIntent(intent)) {
             val view = webViewOrNull
             if (view != null) {
@@ -502,17 +509,10 @@ class MainActivity : Activity() {
                     ensureProxyReadyThen(fallbackUrlForAutoClash = SiteConfig.HOME_URL) {
                         if (initialLoadComplete && !webClients.mainFrameLoadFailed && alreadyOnHome) {
                             if (isForeground && !isWebViewPaused && !timersPaused) {
-                                dispatchPendingQuickAsk()
+                                dispatchPendingQuickAskIfHealthy(view)
                             }
                         } else {
-                            initialLoadComplete = false
-                            webClients.mainFrameLoadFailed = false
-                            if (::loadingScreen.isInitialized) {
-                                loadingScreen.overlay.visibility = View.VISIBLE
-                                loadingScreen.updateLogoForTheme()
-                                loadingScreen.startLogoAnimation()
-                            }
-                            view.loadSiteUrl(SiteConfig.HOME_URL)
+                            reloadWithSplash(view, SiteConfig.HOME_URL)
                         }
                     }
                 } else if (ClashAutoBridge.willAutoStart(this)) {
@@ -538,17 +538,10 @@ class MainActivity : Activity() {
                             // Only dispatch immediately if WebView is already live & foregrounded;
                             // otherwise onStart() will dispatch right after resuming WebView & timers!
                             if (isForeground && !isWebViewPaused && !timersPaused) {
-                                dispatchPendingQuickAsk()
+                                dispatchPendingQuickAskIfHealthy(view)
                             }
                         } else {
-                            initialLoadComplete = false
-                            webClients.mainFrameLoadFailed = false
-                            if (::loadingScreen.isInitialized) {
-                                loadingScreen.overlay.visibility = View.VISIBLE
-                                loadingScreen.updateLogoForTheme()
-                                loadingScreen.startLogoAnimation()
-                            }
-                            view.loadSiteUrl(SiteConfig.HOME_URL)
+                            reloadWithSplash(view, SiteConfig.HOME_URL)
                         }
                     }
                 }
@@ -570,6 +563,81 @@ class MainActivity : Activity() {
         ensureProxyReadyThen {
             share.handleShareIntent(intent)
         }
+    }
+
+    private fun reloadWithSplash(view: WebView, url: String) {
+        initialLoadComplete = false
+        webClients.mainFrameLoadFailed = false
+        if (::loadingScreen.isInitialized) {
+            loadingScreen.overlay.visibility = View.VISIBLE
+            loadingScreen.updateLogoForTheme()
+            loadingScreen.startLogoAnimation()
+        }
+        view.loadSiteUrl(url)
+    }
+
+    /**
+     * Checks `#app-root` before consuming any pending Quick-Ask payload. If the SPA root was
+     * emptied by an interrupted load or crash, reloads [SiteConfig.HOME_URL] while keeping
+     * pending text & staged attachments intact so `onPageFinished` delivers them cleanly.
+     */
+    internal fun dispatchPendingQuickAskIfHealthy(view: WebView) {
+        if (pendingQuickAskAttachLoading) return
+        if (!initialLoadComplete || webClients.mainFrameLoadFailed || pendingAutoClashUrl != null) return
+        checkAppRootHealthy(view) { healthy ->
+            if (isFinishing || isDestroyed || view !== webViewOrNull) return@checkAppRootHealthy
+            if (healthy) {
+                domHealthReloadScheduled = false
+                dispatchPendingQuickAsk()
+            } else if (!domHealthReloadScheduled) {
+                domHealthReloadScheduled = true
+                Log.w(TAG, "Empty #app-root detected before Quick-Ask dispatch; reloading home cleanly")
+                reloadWithSplash(view, SiteConfig.HOME_URL)
+            }
+        }
+    }
+
+    /**
+     * Fast 1ms check that Gemini's `#app-root` actually has mounted children (guards against
+     * blank-black screen caused by interrupted chunk loads or SPA unmount crashes).
+     */
+    private fun checkAppRootHealthy(view: WebView, onResult: (Boolean) -> Unit) {
+        val url = view.url ?: ""
+        if (!url.startsWith("https://${SiteConfig.HOME_HOST}")) {
+            onResult(true)
+            return
+        }
+        try {
+            view.evaluateJavascript(
+                "(function(){try{var r=document.getElementById('app-root');if(!r)return 'ok';return r.childElementCount>0?'ok':'empty';}catch(e){return 'ok';}})()",
+            ) { raw ->
+                onResult(raw != "\"empty\"")
+            }
+        } catch (_: Throwable) {
+            onResult(true)
+        }
+    }
+
+    /** Schedules a one-shot self-healing reload if `#app-root` ever becomes completely empty. */
+    private fun verifyDomHealthOrReload(view: WebView, fallbackUrl: String? = null, delayMs: Long = 350L) {
+        view.postDelayed({
+            if (isFinishing || isDestroyed || !isForeground || view !== webViewOrNull) return@postDelayed
+            if (!initialLoadComplete || webClients.mainFrameLoadFailed) return@postDelayed
+            checkAppRootHealthy(view) { healthy ->
+                if (healthy) {
+                    domHealthReloadScheduled = false
+                } else if (!domHealthReloadScheduled && !isFinishing && !isDestroyed && isForeground && view === webViewOrNull) {
+                    domHealthReloadScheduled = true
+                    val target = fallbackUrl ?: view.url
+                        ?.takeIf { it.startsWith("https://${SiteConfig.HOME_HOST}") }
+                        ?: SiteConfig.HOME_URL
+                    Log.w(TAG, "Self-healing empty #app-root by reloading $target")
+                    ensureProxyReadyThen(fallbackUrlForAutoClash = target) {
+                        reloadWithSplash(view, target)
+                    }
+                }
+            }
+        }, delayMs)
     }
 
     /** Extracts Quick-Ask overlay / widget / RemoteInput prompt and refreshes the notification banner. */
@@ -626,7 +694,7 @@ class MainActivity : Activity() {
                     pendingQuickAskAttachLoading = false
                     pendingQuickAskAttachReady = ok
                     if (initialLoadComplete && isForeground && !isWebViewPaused && !timersPaused) {
-                        dispatchPendingQuickAsk()
+                        webViewOrNull?.let { dispatchPendingQuickAskIfHealthy(it) }
                     }
                 }
             }
@@ -880,7 +948,9 @@ class MainActivity : Activity() {
                 webViewOrNull?.let { view ->
                     syncRuntimeStateToWebView(view)
                     if (initialLoadComplete && (pendingQuickAskText != null || pendingQuickAskMountMcp || pendingQuickAskAutoFocus || pendingQuickAskAction != null || pendingQuickAskAttachReady)) {
-                        view.postDelayed({ dispatchPendingQuickAsk() }, 140L)
+                        view.postDelayed({ dispatchPendingQuickAskIfHealthy(view) }, 140L)
+                    } else if (initialLoadComplete) {
+                        verifyDomHealthOrReload(view, delayMs = 400L)
                     }
                 }
             }
@@ -1356,6 +1426,7 @@ class MainActivity : Activity() {
             view.applyPageZoomFromPrefs()
             syncIosAmbientToWebView(view)
             if (consumePendingReload()) {
+                domHealthReloadScheduled = false
                 val reloadAction = {
                     if (!isFinishing && !isDestroyed) {
                         webClients.dismissOfflineDialog()
@@ -1436,7 +1507,10 @@ class MainActivity : Activity() {
                     lastBackPressTime = 0L
                     EmbeddedProxyManager.stopNow(applicationContext, clearWebView = false)
                     ClashAutoBridge.maybeStopOnExit(this)
-                    super.onBackPressed()
+                    // Explicitly finish() instead of Android 12+ super.onBackPressed() (moveTaskToBack)
+                    // so double-back exit actually tears down MainActivity and never leaves a zombie WebView
+                    // behind a stopped local proxy!
+                    finish()
                 } else {
                     lastBackPressTime = now
                     Toast.makeText(this, R.string.press_back_again_to_exit, Toast.LENGTH_SHORT).show()

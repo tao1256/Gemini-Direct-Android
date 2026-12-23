@@ -56,7 +56,7 @@
 
 ## ⚔️ 对比传统方案
 
-| 体验维度 | **Gemini Direct v5.7** | 普通网页套壳 | 常驻 Clash / 全局 VPN |
+| 体验维度 | **Gemini Direct v5.8** | 普通网页套壳 | 常驻 Clash / 全局 VPN |
 | :--- | :--- | :--- | :--- |
 | **谷歌框架（GMS）** | **不需要**（华为/国产机直装） | 不需要 | 官方 App 强依赖 GMS |
 | **Google 会员要求** | **不需要**（免费账号直登） | 不需要 | 不需要 |
@@ -75,7 +75,7 @@
 ## ⚡ 3 步快速上手
 
 ### 1. 下载安装
-前往 [Releases 最新版](https://github.com/tao1256/Gemini-Direct-Android/releases/latest) 下载 `Gemini-v5.7.apk`，直接安装（支持 Android 5.0+，主流 ARM64 机型自动启用内置核心）。
+前往 [Releases 最新版](https://github.com/tao1256/Gemini-Direct-Android/releases/latest) 下载 `Gemini-v5.8.apk`，直接安装（支持 Android 5.0+，主流 ARM64 机型自动启用内置核心）。
 
 ### 2. 一次性配置订阅（以后再也不用手动开代理）
 1. 长按桌面 Gemini 图标 → 点 **「Gemini 设置」**（长按菜单仅保留 **发起新对话** 和 **Gemini 设置**，极简清爽）；

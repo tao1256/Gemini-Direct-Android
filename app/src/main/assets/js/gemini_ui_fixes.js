@@ -368,56 +368,119 @@
           setTimeout(tick, 150);
         }
 
-        // Path 1: ONE single bubbling DragEvent('drop') on `editor` (supports images + Office/PDF).
-        var dropAccepted = false;
-        try {
-          editor.dispatchEvent(new DragEvent('dragenter', { bubbles: true, cancelable: true, dataTransfer: dt }));
-          editor.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt }));
-          var dropEv = new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt });
-          editor.dispatchEvent(dropEv);
-          dropAccepted = !!dropEv.defaultPrevented;
-          document.dispatchEvent(new DragEvent('dragend', { bubbles: true, cancelable: true }));
-        } catch (e) {}
+        function isCompatibleFileInput(inp, files) {
+          if (!inp || inp.disabled) return false;
+          if (isInsideChatHistory(inp)) return false;
+          if (inp.closest('header, nav, #gb, [role="dialog"], [role="alertdialog"], mat-dialog-container')) return false;
+          if (files.length > 1 && !inp.multiple) return false;
+          var hasNonImage = false;
+          for (var k = 0; k < files.length; k++) {
+            var ft = (files[k].type || '').toLowerCase();
+            var fn = (files[k].name || '').toLowerCase();
+            var isImg = ft.indexOf('image/') === 0 || /\.(jpe?g|png|webp|gif|heic|bmp)$/.test(fn);
+            if (!isImg) { hasNonImage = true; break; }
+          }
+          var acc = (inp.getAttribute('accept') || '').trim().toLowerCase();
+          if (hasNonImage && acc && acc.indexOf('*/*') === -1) {
+            // Skip image-only file inputs when batch contains PDF/Word/Excel/other documents.
+            var tokens = acc.split(',');
+            var allImageOnly = true;
+            for (var t = 0; t < tokens.length; t++) {
+              var tok = tokens[t].trim();
+              if (!tok) continue;
+              if (tok.indexOf('image/') !== 0 && !/^\.(jpe?g|png|webp|gif|heic|bmp)$/.test(tok)) {
+                allImageOnly = false;
+                break;
+              }
+            }
+            if (allImageOnly) return false;
+          }
+          return true;
+        }
 
-        // If Gemini's drop handler called preventDefault(), give it up to 3.5s before any fallback.
-        waitForAttachment(dropAccepted ? 3500 : 2200, function () {
-          notifyInjectedConsumed('drop');
-          doneCb();
-        }, function () {
-          // Path 2: Only if Path 1 produced 0 markers & 0 spinners after full wait, try paste
+        function findComposerFileInput(files) {
+          var scope = getComposerDockScope();
+          if (scope && scope !== document) {
+            var scopedAll = scope.querySelectorAll('input[type="file"]');
+            for (var s = 0; s < scopedAll.length; s++) {
+              if (isCompatibleFileInput(scopedAll[s], files)) return scopedAll[s];
+            }
+          }
+          var all = document.querySelectorAll('input[type="file"]');
+          var fallback = null;
+          for (var i = 0; i < all.length; i++) {
+            var inp = all[i];
+            if (!isCompatibleFileInput(inp, files)) continue;
+            if (inp.multiple) return inp;
+            if (!fallback) fallback = inp;
+          }
+          return fallback;
+        }
+
+        function dispatchDropAndFallback() {
+          // Path 2: Single bubbling DragEvent('drop') on `editor` (supports images + Office/PDF).
+          var dropAccepted = false;
           try {
-            editor.focus();
-            var pasteEv = new ClipboardEvent('paste', {
-              bubbles: true,
-              cancelable: true,
-              clipboardData: dt
-            });
-            editor.dispatchEvent(pasteEv);
+            editor.dispatchEvent(new DragEvent('dragenter', { bubbles: true, cancelable: true, dataTransfer: dt }));
+            editor.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt }));
+            var dropEv = new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt });
+            editor.dispatchEvent(dropEv);
+            dropAccepted = !!dropEv.defaultPrevented;
+            document.dispatchEvent(new DragEvent('dragend', { bubbles: true, cancelable: true }));
           } catch (e) {}
 
-          waitForAttachment(2200, function () {
-            notifyInjectedConsumed('paste');
+          waitForAttachment(dropAccepted ? 2600 : 1800, function () {
+            notifyInjectedConsumed('drop');
             doneCb();
           }, function () {
-            // Path 3: Only if both drop & paste produced 0 markers, try hidden <input type="file">
-            var fileInput = document.querySelector('input[type="file"]');
-            if (fileInput) {
-              try {
-                fileInput.files = dt.files;
-                fileInput.dispatchEvent(new Event('input', { bubbles: true }));
-                fileInput.dispatchEvent(new Event('change', { bubbles: true }));
-              } catch (e) {}
-            }
+            // Path 3: Paste fallback
+            try {
+              editor.focus();
+              var pasteEv = new ClipboardEvent('paste', {
+                bubbles: true,
+                cancelable: true,
+                clipboardData: dt
+              });
+              editor.dispatchEvent(pasteEv);
+            } catch (e) {}
 
-            waitForAttachment(fileInput ? 1800 : 150, function () {
-              notifyInjectedConsumed('input');
+            waitForAttachment(1800, function () {
+              notifyInjectedConsumed('paste');
               doneCb();
             }, function () {
               // Path 4: Final fallback via "+" menu -> Files -> FileChooser handoff
               tryMenuFallbackUpload(doneCb);
             });
           });
-        });
+        }
+
+        // Path 1 (Fastest on Gemini 2026): Directly populate composer's <input type="file"> when compatible (~150ms vs 9s!).
+        var directInput = findComposerFileInput(dt.files);
+        if (directInput) {
+          var inputConsumed = false;
+          try {
+            try { directInput.value = ''; } catch (e0) {}
+            try {
+              directInput.files = dt.files;
+            } catch (e1) {
+              var desc = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'files');
+              if (desc && desc.set) desc.set.call(directInput, dt.files);
+            }
+            directInput.dispatchEvent(new Event('input', { bubbles: true }));
+            directInput.dispatchEvent(new Event('change', { bubbles: true }));
+            // Many frameworks clear input.value / input.files immediately inside their change handler once accepted.
+            inputConsumed = !directInput.files || directInput.files.length === 0 || directInput.value === '';
+          } catch (e) {}
+
+          waitForAttachment(inputConsumed ? 3500 : 1800, function () {
+            notifyInjectedConsumed('input');
+            doneCb();
+          }, function () {
+            dispatchDropAndFallback();
+          });
+        } else {
+          dispatchDropAndFallback();
+        }
         return;
       }
 

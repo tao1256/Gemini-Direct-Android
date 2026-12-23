@@ -292,7 +292,7 @@ internal class WebClients(private val activity: MainActivity) {
         injectAllOverrides(view, url)
         // Do NOT set initialLoadComplete=true before hideNow(); hideNow() itself checks and sets it!
         activity.loadingScreen.hideNow()
-        activity.dispatchPendingQuickAsk()
+        activity.dispatchPendingQuickAskIfHealthy(view)
     }
 
     /** onPageFinished fallback, and re-injection after SPA navigations. */

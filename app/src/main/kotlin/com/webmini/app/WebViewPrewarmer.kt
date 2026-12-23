@@ -79,13 +79,14 @@ internal class DelegatingWebAppBridge {
 internal object WebViewPrewarmer {
 
     private const val TAG = SiteConfig.LOG_TAG
-    private const val HARD_TTL_MS = 30_000L
+    private const val PICKER_SAFETY_TTL_MS = 300_000L
     private const val CANCEL_TTL_MS = 10_000L
 
     data class PrewarmedHandle(
         val webView: WebView,
         val contextWrapper: MutableContextWrapper,
         val bridge: DelegatingWebAppBridge,
+        val proxyPortAtStart: Int = 0,
         var loadStarted: Boolean = false,
         var pageFinished: Boolean = false,
         var loadFailed: Boolean = false,
@@ -104,16 +105,23 @@ internal object WebViewPrewarmer {
      * Starts silent background pre-warming from [QuickAskOverlayActivity] after the keyboard has settled.
      * Must be called on the main thread.
      */
+    /**
+     * Starts silent background pre-warming from [QuickAskOverlayActivity] after the keyboard has settled.
+     * Kept alive indefinitely while [QuickAskOverlayActivity] remains open; destroyed 10s after exiting it.
+     * Must be called on the main thread.
+     */
     fun prewarmForQuickAsk(context: Context) {
         val appCtx = context.applicationContext
         if (MainActivity.isAlive()) {
             if (EmbeddedProxyManager.shouldUseEmbedded(appCtx)) {
-                EmbeddedProxyManager.ensureStarted(appCtx, applyToWebView = false)
+                // Bind ProxyController proactively too so MainActivity wakes with zero proxy setup delay!
+                EmbeddedProxyManager.ensureStarted(appCtx, applyToWebView = true)
             }
             return
         }
+        // Cancel any pending 10s exit countdown while the overlay is active.
+        mainHandler.removeCallbacks(releaseRunnable)
         if (current != null || prewarmingInProgress) {
-            scheduleRelease(HARD_TTL_MS)
             return
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -122,19 +130,41 @@ internal object WebViewPrewarmer {
 
         val myToken = prewarmToken.incrementAndGet()
         prewarmingInProgress = true
-        scheduleRelease(HARD_TTL_MS)
 
         if (EmbeddedProxyManager.shouldUseEmbedded(appCtx)) {
             EmbeddedProxyManager.ensureStarted(appCtx, applyToWebView = true) { ok ->
                 if (myToken != prewarmToken.get()) return@ensureStarted
                 prewarmingInProgress = false
                 if (MainActivity.isAlive() || current != null) return@ensureStarted
-                createAndLoadOnMain(appCtx, myToken, shouldLoadHome = ok)
+                createAndLoadOnMain(appCtx, myToken, shouldLoadHome = ok, proxyPort = EmbeddedProxyManager.activePort)
             }
         } else {
             val deferForClash = ClashAutoBridge.willAutoStart(appCtx)
             prewarmingInProgress = false
-            createAndLoadOnMain(appCtx, myToken, shouldLoadHome = !deferForClash)
+            createAndLoadOnMain(appCtx, myToken, shouldLoadHome = !deferForClash, proxyPort = 0)
+        }
+    }
+
+    /**
+     * Pins the pre-warmed WebView alive with NO timeout while [QuickAskOverlayActivity] is on screen,
+     * or restarts pre-warming if it was previously released.
+     */
+    fun keepAlive(context: Context) {
+        mainHandler.removeCallbacks(releaseRunnable)
+        if (MainActivity.isAlive()) {
+            // Pure in-memory cancel (0 syscall / 0 Binder IPC on UI thread).
+            EmbeddedProxyManager.cancelIdleStop()
+            return
+        }
+        if (current == null && !prewarmingInProgress) {
+            prewarmForQuickAsk(context)
+        }
+    }
+
+    /** Safety-net cap ONLY while the user is temporarily away in the system Gallery/Camera/File picker. */
+    fun armPickerSafetyTimeout() {
+        if (current != null || prewarmingInProgress) {
+            scheduleRelease(PICKER_SAFETY_TTL_MS)
         }
     }
 
@@ -148,6 +178,22 @@ internal object WebViewPrewarmer {
         prewarmingInProgress = false
         val handle = current ?: return null
         current = null
+        // Guard against stale/dead proxy port mismatch during long idle or VPN toggle:
+        // keep the warm Chromium WebView shell, but mark loadFailed so MainActivity reloads cleanly.
+        val wantsEmbedded = EmbeddedProxyManager.shouldUseEmbedded(activity)
+        if (wantsEmbedded) {
+            val portMatch = handle.proxyPortAtStart > 0 &&
+                handle.proxyPortAtStart == EmbeddedProxyManager.activePort &&
+                EmbeddedProxyManager.isWebViewProxyBoundToCurrentPort()
+            if (!portMatch) {
+                Log.i(TAG, "WebViewPrewarmer: proxy port changed (${handle.proxyPortAtStart} -> ${EmbeddedProxyManager.activePort}); forcing fresh reload on adopted WebView")
+                handle.loadFailed = true
+                handle.pageFinished = false
+            }
+        } else if (handle.proxyPortAtStart > 0) {
+            handle.loadFailed = true
+            handle.pageFinished = false
+        }
         handle.contextWrapper.baseContext = activity
         val parent = handle.webView.parent as? ViewGroup
         parent?.removeView(handle.webView)
@@ -181,6 +227,9 @@ internal object WebViewPrewarmer {
         } catch (t: Throwable) {
             Log.w(TAG, "WebViewPrewarmer destroy failed", t)
         }
+        if (reason == "idle-timeout" && !MainActivity.isCurrentlyForeground()) {
+            EmbeddedProxyManager.stopNow(clearWebView = false)
+        }
     }
 
     private fun scheduleRelease(delayMs: Long) {
@@ -189,11 +238,14 @@ internal object WebViewPrewarmer {
     }
 
     @SuppressLint("SetJavaScriptEnabled")
-    private fun createAndLoadOnMain(appCtx: Context, myToken: Long, shouldLoadHome: Boolean) {
+    private fun createAndLoadOnMain(appCtx: Context, myToken: Long, shouldLoadHome: Boolean, proxyPort: Int) {
         if (myToken != prewarmToken.get() || MainActivity.isAlive() || current != null) return
         try {
             val wrapper = MutableContextWrapper(appCtx)
             val bridge = DelegatingWebAppBridge()
+            val dm = appCtx.resources.displayMetrics
+            val vw = dm.widthPixels.coerceAtLeast(720)
+            val vh = dm.heightPixels.coerceAtLeast(1280)
             val wv = WebView(wrapper).apply {
                 layoutParams = ViewGroup.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
@@ -201,11 +253,23 @@ internal object WebViewPrewarmer {
                 )
                 isFocusable = false
                 isFocusableInTouchMode = false
+                // Pre-size offscreen WebView to real viewport dimensions BEFORE loadUrl so Gemini's
+                // SPA layout/virtual-DOM never initializes inside a 0x0 viewport!
+                measure(
+                    android.view.View.MeasureSpec.makeMeasureSpec(vw, android.view.View.MeasureSpec.EXACTLY),
+                    android.view.View.MeasureSpec.makeMeasureSpec(vh, android.view.View.MeasureSpec.EXACTLY),
+                )
+                layout(0, 0, vw, vh)
             }
             configurePrewarmSettings(wv, appCtx, bridge)
             PageScripts.installAtDocumentStart(wv, mainWindow = true)
 
-            val handle = PrewarmedHandle(webView = wv, contextWrapper = wrapper, bridge = bridge)
+            val handle = PrewarmedHandle(
+                webView = wv,
+                contextWrapper = wrapper,
+                bridge = bridge,
+                proxyPortAtStart = proxyPort,
+            )
             wv.webViewClient = object : WebViewClient() {
                 @Deprecated("Legacy callback for API < 23")
                 @Suppress("OVERRIDE_DEPRECATION")
@@ -250,7 +314,6 @@ internal object WebViewPrewarmer {
             }
 
             current = handle
-            scheduleRelease(HARD_TTL_MS)
             if (shouldLoadHome) {
                 handle.loadStarted = true
                 wv.loadUrl(SiteConfig.HOME_URL, SiteConfig.EXTRA_HEADERS)

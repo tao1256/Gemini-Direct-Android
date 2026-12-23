@@ -53,6 +53,9 @@ internal object EmbeddedProxyManager {
         private set
 
     @Volatile
+    private var lastBoundPort: Int = 0
+
+    @Volatile
     var isWebViewProxyApplied: Boolean = false
         private set
 
@@ -393,6 +396,7 @@ internal object EmbeddedProxyManager {
             }
             coreProcess = proc
             activePort = port
+            lastBoundPort = port
             lastError = null
         }
 
@@ -434,6 +438,7 @@ internal object EmbeddedProxyManager {
             if (!isProcessAlive(proc)) {
                 Log.e(TAG, "libmihomo.so exited prematurely during startup")
                 lastError = "内置核心启动后异常退出"
+                lastBoundPort = 0
                 stopCoreBlocking(appCtx)
                 return 0
             }
@@ -451,6 +456,7 @@ internal object EmbeddedProxyManager {
 
         Log.e(TAG, "libmihomo.so startup timed out after ${STARTUP_TIMEOUT_MS}ms")
         lastError = "内置核心启动超时"
+        lastBoundPort = 0
         stopCoreBlocking(appCtx)
         return 0
     }
@@ -502,10 +508,21 @@ internal object EmbeddedProxyManager {
         .replace(Regex("""\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b"""), "<ip>")
         .replace(Regex("""(?:password|uuid|secret|token|auth)\s*[:=]\s*\S+""", RegexOption.IGNORE_CASE), "<redacted>")
 
-    private fun allocateLoopbackPort(): Int = try {
-        ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { it.localPort }
-    } catch (_: Throwable) {
-        0
+    private fun allocateLoopbackPort(): Int {
+        // Prefer re-binding the previous loopback port after idle stop so Chromium's ProxyController
+        // and connection pools stay aligned without unnecessary port churn.
+        val preferred = lastBoundPort
+        if (preferred in 1024..65535) {
+            try {
+                ServerSocket(preferred, 1, InetAddress.getByName("127.0.0.1")).use { return it.localPort }
+            } catch (_: Throwable) {
+            }
+        }
+        return try {
+            ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { it.localPort }
+        } catch (_: Throwable) {
+            0
+        }
     }
 
     private fun isPortListening(port: Int): Boolean = try {

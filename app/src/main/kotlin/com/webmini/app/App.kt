@@ -44,6 +44,7 @@ class App : Application() {
 
         CrashTracker.init(applicationContext)
         PageScripts.preloadAsync(applicationContext)
+        RecentShortcuts.clearLegacyDynamicShortcuts(applicationContext)
     }
 
     companion object {

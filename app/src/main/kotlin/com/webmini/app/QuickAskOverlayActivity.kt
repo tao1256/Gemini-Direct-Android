@@ -75,6 +75,8 @@ class QuickAskOverlayActivity : Activity() {
     private var mountMcp = false
     private var attachMenuOpen = false
     private var submittedToMain = false
+    private var initialPrewarmFired = false
+    private var waitingForSystemPicker = false
     private var cameraShotSeq = 0
     private val attachments = mutableListOf<AttachedItem>()
     private val thumbViews = IdentityHashMap<AttachedItem, ImageView>()
@@ -100,11 +102,13 @@ class QuickAskOverlayActivity : Activity() {
         if (EmbeddedProxyManager.shouldUseEmbedded(this)) {
             EmbeddedProxyManager.ensureStarted(applicationContext, applyToWebView = false)
         }
+        val prewarmDelayMs = if (openAttachMenuNow) 30L else 260L
         container.postDelayed({
             if (!isFinishing && !isDestroyed && !submittedToMain) {
+                initialPrewarmFired = true
                 WebViewPrewarmer.prewarmForQuickAsk(applicationContext)
             }
-        }, 260L)
+        }, prewarmDelayMs)
         val card = findViewById<View>(R.id.quick_overlay_card)
         input = findViewById(R.id.quick_overlay_input)
         input.setHorizontallyScrolling(false)
@@ -119,14 +123,20 @@ class QuickAskOverlayActivity : Activity() {
         attachBtn.setOnClickListener { setAttachMenuVisible(!attachMenuOpen) }
         findViewById<View>(R.id.quick_overlay_opt_camera).setOnClickListener {
             setAttachMenuVisible(false)
+            initialPrewarmFired = true
+            WebViewPrewarmer.keepAlive(applicationContext)
             launchCameraCapture()
         }
         findViewById<View>(R.id.quick_overlay_opt_gallery).setOnClickListener {
             setAttachMenuVisible(false)
+            initialPrewarmFired = true
+            WebViewPrewarmer.keepAlive(applicationContext)
             launchGalleryPicker()
         }
         findViewById<View>(R.id.quick_overlay_opt_file).setOnClickListener {
             setAttachMenuVisible(false)
+            initialPrewarmFired = true
+            WebViewPrewarmer.keepAlive(applicationContext)
             launchFilePicker()
         }
 
@@ -163,6 +173,33 @@ class QuickAskOverlayActivity : Activity() {
         animateEntrance(openKeyboard = !openAttachMenuNow)
         if (openAttachMenuNow) {
             setAttachMenuVisible(true, animate = true)
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        waitingForSystemPicker = false
+        if (!submittedToMain && initialPrewarmFired) {
+            // Pin prewarmed WebView alive (cancel any 10s exit/picker countdown) while overlay is open!
+            WebViewPrewarmer.keepAlive(applicationContext)
+            if (EmbeddedProxyManager.shouldUseEmbedded(this)) {
+                EmbeddedProxyManager.cancelIdleStop()
+            }
+        }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (!submittedToMain && !isChangingConfigurations && !MainActivity.isCurrentlyForeground()) {
+            if (waitingForSystemPicker) {
+                // User is temporarily inside system Camera/Gallery/File picker: keep warm with 5m safety cap.
+                WebViewPrewarmer.armPickerSafetyTimeout()
+                EmbeddedProxyManager.scheduleIdleStop(300_000L)
+            } else {
+                // User exited the Quick-Ask input screen (Home/Recents/Back/scrim): destroy after 10s.
+                WebViewPrewarmer.scheduleReleaseAfterCancel()
+                EmbeddedProxyManager.scheduleIdleStop(10_000L)
+            }
         }
     }
 
@@ -213,6 +250,7 @@ class QuickAskOverlayActivity : Activity() {
             return
         }
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            waitingForSystemPicker = true
             ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.CAMERA), REQ_CAMERA_PERM)
             return
         }
@@ -227,8 +265,10 @@ class QuickAskOverlayActivity : Activity() {
                 clipData = ClipData.newRawUri("camera_photo", photoUri)
                 addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
+            waitingForSystemPicker = true
             startActivityForResult(cam, REQ_CAPTURE_CAMERA)
         } catch (_: Throwable) {
+            waitingForSystemPicker = false
             runCatching { pendingCameraFile?.delete() }
             pendingCameraFile = null
             pendingCameraUri = null
@@ -247,13 +287,17 @@ class QuickAskOverlayActivity : Activity() {
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         try {
+            waitingForSystemPicker = true
             startActivityForResult(Intent.createChooser(pick, "选择图片"), REQ_PICK_ATTACHMENT)
         } catch (_: Throwable) {
             val fallback = Intent(Intent.ACTION_PICK, MediaStore.Images.Media.EXTERNAL_CONTENT_URI).apply {
                 type = "image/*"
                 putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
             }
-            runCatching { startActivityForResult(fallback, REQ_PICK_ATTACHMENT) }
+            waitingForSystemPicker = runCatching {
+                startActivityForResult(fallback, REQ_PICK_ATTACHMENT)
+                true
+            }.getOrDefault(false)
         }
     }
 
@@ -267,6 +311,7 @@ class QuickAskOverlayActivity : Activity() {
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         try {
+            waitingForSystemPicker = true
             startActivityForResult(picker, REQ_PICK_ATTACHMENT)
         } catch (_: Throwable) {
             val fallback = Intent(Intent.ACTION_GET_CONTENT).apply {
@@ -274,7 +319,10 @@ class QuickAskOverlayActivity : Activity() {
                 type = "*/*"
                 putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
             }
-            runCatching { startActivityForResult(fallback, REQ_PICK_ATTACHMENT) }
+            waitingForSystemPicker = runCatching {
+                startActivityForResult(fallback, REQ_PICK_ATTACHMENT)
+                true
+            }.getOrDefault(false)
         }
     }
 
@@ -355,6 +403,7 @@ class QuickAskOverlayActivity : Activity() {
             newlyAdded.add(item)
         }
         if (newlyAdded.isNotEmpty()) {
+            WebViewPrewarmer.keepAlive(applicationContext)
             renderAttachmentState()
             renderSendState()
             for (item in newlyAdded) {

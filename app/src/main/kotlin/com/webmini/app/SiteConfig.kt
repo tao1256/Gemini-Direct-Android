@@ -26,7 +26,7 @@ object SiteConfig {
 
     /** GitHub repository whose releases the Settings update check reads. */
     const val RELEASES_REPO = "tao1256/Gemini-Direct-Android"
-    const val UPDATER_USER_AGENT = "Gemini-Direct-Android-Updater/5.7"
+    const val UPDATER_USER_AGENT = "Gemini-Direct-Android-Updater/5.8"
     const val MCP_GUIDE_URL = "https://github.com/tao1256/Gemini-Direct-Android/blob/main/docs/MCP_GUIDE.md"
 
     /**
