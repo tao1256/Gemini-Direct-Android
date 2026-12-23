@@ -15,12 +15,14 @@ internal object CacheCleaner {
         File(context.cacheDir, CacheFiles.SHARED_DIR).also { it.mkdirs() }
 
     fun sweep(context: Context) {
-        val cacheDir = context.cacheDir
-        thread(name = "cache-sweep") {
+        val appCtx = context.applicationContext
+        val cacheDir = appCtx.cacheDir
+        thread(name = "cache-sweep", isDaemon = true) {
             val now = System.currentTimeMillis()
             sweepFolder(cacheDir, inSharedDir = false, now = now)
             sweepFolder(File(cacheDir, CacheFiles.SHARED_DIR), inSharedDir = true, now = now)
-            ImageCompressor.sweepStaleCache(context)
+            ImageCompressor.sweepStaleCache(appCtx)
+            com.webmini.app.webview.UpdateChecker.sweepUpdateCache(appCtx)
         }
     }
 

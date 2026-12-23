@@ -18,6 +18,7 @@ import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.annotation.IdRes
+import androidx.core.content.FileProvider
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.materialswitch.MaterialSwitch
 import com.webmini.app.webview.UpdateChecker
@@ -38,6 +39,9 @@ class SettingsActivity : Activity() {
     private lateinit var embeddedProxyClearButton: Button
     private lateinit var mcpNameStatus: TextView
     private var suppressEmbeddedSwitchListener: Boolean = false
+    private var pendingInstallApk: java.io.File? = null
+    private var updateDownloadInProgress: Boolean = false
+    private var isResumedNow: Boolean = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         setTheme(R.style.AppTheme)
@@ -184,6 +188,7 @@ class SettingsActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        isResumedNow = true
         if (::clashBgStopPermButton.isInitialized) {
             refreshClashOverlayPermButton()
         }
@@ -193,12 +198,27 @@ class SettingsActivity : Activity() {
         if (::mcpNameStatus.isInitialized) {
             refreshMcpNameUi()
         }
+        if (::checkUpdateButton.isInitialized) {
+            checkUpdateButton.isEnabled = !UpdateChecker.isDownloading()
+        }
+        pendingInstallApk?.let { apk ->
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || packageManager.canRequestPackageInstalls()) {
+                pendingInstallApk = null
+                launchApkInstaller(apk)
+            }
+        }
+    }
+
+    override fun onPause() {
+        isResumedNow = false
+        super.onPause()
     }
 
     override fun onStop() {
         super.onStop()
         if (!isChangingConfigurations && !MainActivity.isCurrentlyForeground() && EmbeddedProxyManager.isRunning()) {
-            EmbeddedProxyManager.scheduleIdleStop(15_000L)
+            val delay = if (updateDownloadInProgress) 180_000L else 15_000L
+            EmbeddedProxyManager.scheduleIdleStop(delay)
         }
     }
 
@@ -499,34 +519,145 @@ class SettingsActivity : Activity() {
     private fun checkForUpdates() {
         updateStatus.setText(R.string.update_checking)
         checkUpdateButton.isEnabled = false
-        UpdateChecker.checkForUpdates(appVersion) { updateAvailable, latestVersion, releaseUrl, errorMessage ->
-            runOnUiThread {
-                if (isFinishing || isDestroyed) return@runOnUiThread
-                showUpdateResult(updateAvailable, latestVersion, releaseUrl, errorMessage)
+        val runCheck = {
+            UpdateChecker.checkForUpdates(appVersion) { updateAvailable, latestVersion, asset, errorMessage ->
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    showUpdateResult(updateAvailable, latestVersion, asset, errorMessage)
+                }
             }
+        }
+        // Automatically wake the embedded Mihomo core first so GitHub API works even when Settings
+        // was opened directly from the launcher shortcut with zero external Clash/VPN running!
+        if (EmbeddedProxyManager.shouldUseEmbedded(this) && !EmbeddedProxyManager.isRunning()) {
+            updateStatus.text = "正在启动内置代理以连接 GitHub…"
+            EmbeddedProxyManager.ensureStarted(applicationContext, applyToWebView = false) {
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    refreshEmbeddedProxyUi()
+                    updateStatus.setText(R.string.update_checking)
+                    runCheck()
+                }
+            }
+        } else {
+            runCheck()
         }
     }
 
     private fun showUpdateResult(
         updateAvailable: Boolean,
         latestVersion: String,
-        releaseUrl: String?,
+        asset: UpdateChecker.ReleaseAssetInfo?,
         errorMessage: String?
     ) {
         checkUpdateButton.isEnabled = true
         when {
             errorMessage != null -> updateStatus.text = "检查失败：$errorMessage"
-            !updateAvailable || releaseUrl == null ->
+            !updateAvailable || asset == null ->
                 updateStatus.text = getString(R.string.update_up_to_date) + " (v$appVersion)"
             else -> {
                 updateStatus.text = getString(R.string.update_available, latestVersion)
-                MaterialAlertDialogBuilder(this)
+                val builder = MaterialAlertDialogBuilder(this)
                     .setTitle("发现新版本 v$latestVersion")
-                    .setMessage("GitHub 已有最新版 v$latestVersion，覆盖安装即可保留登录与代理配置。是否立即下载？")
-                    .setPositiveButton("立即下载") { _, _ -> openInBrowser(releaseUrl) }
+                    .setMessage("GitHub 已有最新版 v$latestVersion，覆盖安装可保留登录态与代理配置。将通过内置代理高速下载。")
                     .setNegativeButton("稍后", null)
-                    .show()
+                if (asset.isDirectApk) {
+                    builder.setPositiveButton("代理直下安装") { _, _ ->
+                        startInAppApkDownload(asset, latestVersion)
+                    }
+                    builder.setNeutralButton("浏览器打开") { _, _ ->
+                        openInBrowser(asset.pageUrl)
+                    }
+                } else {
+                    builder.setPositiveButton("打开下载页") { _, _ ->
+                        openInBrowser(asset.pageUrl)
+                    }
+                }
+                builder.show()
             }
+        }
+    }
+
+    private fun startInAppApkDownload(asset: UpdateChecker.ReleaseAssetInfo, latestVersion: String) {
+        updateDownloadInProgress = true
+        checkUpdateButton.isEnabled = false
+        EmbeddedProxyManager.cancelIdleStop()
+        updateStatus.text = "正在通过内置代理下载 v$latestVersion（0%）…"
+        val beginDownload = {
+            UpdateChecker.downloadApkViaProxy(
+                context = applicationContext,
+                asset = asset,
+                versionLabel = latestVersion,
+                onProgress = { pct ->
+                    runOnUiThread {
+                        if (!isFinishing && !isDestroyed) {
+                            updateStatus.text = "正在通过内置代理下载 v$latestVersion（$pct%）…"
+                        }
+                    }
+                },
+                onComplete = { apkFile, err ->
+                    runOnUiThread {
+                        updateDownloadInProgress = false
+                        if (!isResumedNow && !MainActivity.isCurrentlyForeground() && EmbeddedProxyManager.isRunning()) {
+                            EmbeddedProxyManager.scheduleIdleStop(15_000L)
+                        }
+                        if (isFinishing || isDestroyed) return@runOnUiThread
+                        checkUpdateButton.isEnabled = true
+                        if (apkFile != null) {
+                            if (isResumedNow) {
+                                updateStatus.text = "v$latestVersion 下载完成，正在调起系统安装器…"
+                                launchApkInstaller(apkFile)
+                            } else {
+                                // Defer installer launch until resumed to avoid Android 10+ BAL silent drop.
+                                pendingInstallApk = apkFile
+                                updateStatus.text = "v$latestVersion 已下载完成，回到设置页将自动安装"
+                            }
+                        } else {
+                            updateStatus.text = "下载失败：${err ?: "请检查网络或切换节点后重试"}"
+                            Toast.makeText(this, "下载失败：${err ?: "未知错误"}", Toast.LENGTH_LONG).show()
+                        }
+                    }
+                },
+            )
+        }
+        if (EmbeddedProxyManager.shouldUseEmbedded(this) && !EmbeddedProxyManager.isRunning()) {
+            EmbeddedProxyManager.ensureStarted(applicationContext, applyToWebView = false) {
+                runOnUiThread {
+                    if (!isFinishing && !isDestroyed) beginDownload()
+                }
+            }
+        } else {
+            beginDownload()
+        }
+    }
+
+    private fun launchApkInstaller(apkFile: java.io.File) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !packageManager.canRequestPackageInstalls()) {
+            pendingInstallApk = apkFile
+            Toast.makeText(this, "请先允许「安装未知应用」权限，授权后将自动继续安装", Toast.LENGTH_LONG).show()
+            try {
+                startActivity(
+                    Intent(
+                        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:$packageName"),
+                    ),
+                )
+            } catch (_: Throwable) {
+                pendingInstallApk = null
+                Toast.makeText(this, "无法打开安装权限设置，请在系统设置中允许本应用安装未知应用", Toast.LENGTH_LONG).show()
+            }
+            return
+        }
+        try {
+            val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", apkFile)
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(intent)
+        } catch (t: Throwable) {
+            Log.e(TAG, "launchApkInstaller failed", t)
+            Toast.makeText(this, "无法调起安装器：${t.message}", Toast.LENGTH_LONG).show()
         }
     }
 
