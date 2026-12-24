@@ -118,7 +118,9 @@ class SettingsActivity : Activity() {
         }
         mcpNameStatus = findViewById(R.id.mcp_name_status)
         findViewById<Button>(R.id.mcp_name_edit_button).setOnClickListener { showEditMcpNameDialog() }
-        findViewById<Button>(R.id.mcp_guide_button).setOnClickListener { openInBrowser(SiteConfig.MCP_GUIDE_URL) }
+        findViewById<Button>(R.id.mcp_guide_button).setOnClickListener {
+            openGitHubViaProxyOrBrowser(SiteConfig.MCP_GUIDE_URL, "MCP 连接教程")
+        }
         refreshMcpNameUi()
 
         findViewById<MaterialSwitch>(R.id.bg_notify_switch).apply {
@@ -202,7 +204,7 @@ class SettingsActivity : Activity() {
         checkUpdateButton.setOnClickListener { checkForUpdates() }
         cancelUpdateButton.setOnClickListener { UpdateChecker.cancelDownload(applicationContext) }
         findViewById<Button>(R.id.open_github_button).setOnClickListener {
-            openInBrowser("https://github.com/${SiteConfig.RELEASES_REPO}")
+            openGitHubViaProxyOrBrowser("https://github.com/${SiteConfig.RELEASES_REPO}", "GitHub 开源仓库")
         }
 
         findViewById<TextView>(R.id.about_version).text = "v$appVersion"
@@ -881,7 +883,7 @@ class SettingsActivity : Activity() {
                         if (asset.isDirectApk) {
                             startInAppApkDownload(asset, latestVersion)
                         } else {
-                            openInBrowser(asset.pageUrl)
+                            openGitHubViaProxyOrBrowser(asset.pageUrl, "GitHub Releases")
                         }
                     }
                 builder.show()
@@ -964,6 +966,182 @@ class SettingsActivity : Activity() {
         } catch (t: Throwable) {
             Log.e(TAG, "launchApkInstaller failed", t)
             Toast.makeText(this, "无法调起安装器：${t.message}", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    /**
+     * Opens GitHub pages (repo / MCP guide / Releases) inside an isolated in-app WebView when the
+     * embedded Mihomo core is active (since external browsers do NOT inherit our process-scoped
+     * ProxyController override). Falls back to the system browser when external VPN is active.
+     */
+    @android.annotation.SuppressLint("SetJavaScriptEnabled")
+    private fun openGitHubViaProxyOrBrowser(url: String, title: String) {
+        if (!EmbeddedProxyManager.shouldUseEmbedded(this)) {
+            openInBrowser(url)
+            return
+        }
+        val d = resources.displayMetrics.density
+        val dialog = android.app.Dialog(this, android.R.style.Theme_DeviceDefault_NoActionBar_Fullscreen)
+
+        val root = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            setBackgroundColor(android.graphics.Color.parseColor("#0D1117"))
+        }
+        val topBar = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            setPadding((8 * d).toInt(), (10 * d).toInt(), (8 * d).toInt(), (10 * d).toInt())
+            setBackgroundColor(android.graphics.Color.parseColor("#161B22"))
+        }
+        val backBtn = android.widget.Button(this).apply {
+            text = "←"
+            textSize = 18f
+            setTextColor(android.graphics.Color.WHITE)
+            background = null
+            minWidth = (40 * d).toInt()
+            minimumWidth = (40 * d).toInt()
+        }
+        val titleView = TextView(this).apply {
+            text = title
+            textSize = 15f
+            setTextColor(android.graphics.Color.WHITE)
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            layoutParams = android.widget.LinearLayout.LayoutParams(
+                0,
+                android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
+                1f,
+            ).apply {
+                marginStart = (4 * d).toInt()
+                marginEnd = (6 * d).toInt()
+            }
+        }
+        val extBtn = android.widget.Button(this).apply {
+            text = "外部打开"
+            textSize = 12f
+            setTextColor(android.graphics.Color.parseColor("#58A6FF"))
+            background = null
+            minWidth = 0
+            minimumWidth = 0
+            setPadding((8 * d).toInt(), (4 * d).toInt(), (8 * d).toInt(), (4 * d).toInt())
+        }
+        val closeBtn = android.widget.Button(this).apply {
+            text = "✕"
+            textSize = 16f
+            setTextColor(android.graphics.Color.WHITE)
+            background = null
+            minWidth = (40 * d).toInt()
+            minimumWidth = (40 * d).toInt()
+        }
+        topBar.addView(backBtn)
+        topBar.addView(titleView)
+        topBar.addView(extBtn)
+        topBar.addView(closeBtn)
+
+        val progressBar = android.widget.ProgressBar(
+            this,
+            null,
+            android.R.attr.progressBarStyleHorizontal,
+        ).apply {
+            max = 100
+            progress = 10
+            layoutParams = android.widget.LinearLayout.LayoutParams(
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                (3 * d).toInt().coerceAtLeast(3),
+            )
+        }
+
+        val webView = android.webkit.WebView(this).apply {
+            layoutParams = android.widget.LinearLayout.LayoutParams(
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                0,
+                1f,
+            )
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = true
+            settings.allowFileAccess = false
+            settings.allowContentAccess = false
+            settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            settings.useWideViewPort = true
+            settings.loadWithOverviewMode = true
+        }
+
+        fun isGitHubHost(host: String?): Boolean {
+            val h = host?.trim()?.trimEnd('.')?.lowercase().orEmpty()
+            return h == "github.com" || h.endsWith(".github.com") ||
+                h == "githubusercontent.com" || h.endsWith(".githubusercontent.com") ||
+                h == "githubassets.com" || h.endsWith(".githubassets.com")
+        }
+
+        webView.webChromeClient = object : android.webkit.WebChromeClient() {
+            override fun onProgressChanged(view: android.webkit.WebView?, newProgress: Int) {
+                progressBar.progress = newProgress
+                progressBar.visibility = if (newProgress >= 100) android.view.View.GONE else android.view.View.VISIBLE
+            }
+        }
+        webView.webViewClient = object : android.webkit.WebViewClient() {
+            override fun shouldOverrideUrlLoading(
+                view: android.webkit.WebView?,
+                request: android.webkit.WebResourceRequest?,
+            ): Boolean {
+                val u = request?.url ?: return false
+                val scheme = u.scheme?.lowercase()
+                if (scheme == "https" && isGitHubHost(u.host)) return false
+                if (scheme == "http" || scheme == "https") {
+                    openInBrowser(u.toString())
+                }
+                return true
+            }
+        }
+
+        backBtn.setOnClickListener {
+            if (webView.canGoBack()) webView.goBack() else dialog.dismiss()
+        }
+        extBtn.setOnClickListener {
+            openInBrowser(webView.url?.takeIf { it.startsWith("https://") } ?: url)
+        }
+        closeBtn.setOnClickListener { dialog.dismiss() }
+
+        root.addView(topBar)
+        root.addView(progressBar)
+        root.addView(webView)
+        dialog.setContentView(root)
+        dialog.setOnKeyListener { _, keyCode, event ->
+            if (keyCode == android.view.KeyEvent.KEYCODE_BACK && event.action == android.view.KeyEvent.ACTION_UP) {
+                if (webView.canGoBack()) {
+                    webView.goBack()
+                    true
+                } else {
+                    dialog.dismiss()
+                    true
+                }
+            } else {
+                false
+            }
+        }
+        var destroyed = false
+        dialog.setOnDismissListener {
+            if (!destroyed) {
+                destroyed = true
+                runCatching {
+                    webView.stopLoading()
+                    (webView.parent as? android.view.ViewGroup)?.removeView(webView)
+                    webView.destroy()
+                }
+            }
+        }
+        dialog.show()
+
+        val actRef = java.lang.ref.WeakReference(this)
+        val wvRef = java.lang.ref.WeakReference(webView)
+        EmbeddedProxyManager.ensureStarted(applicationContext, applyToWebView = true) { _ ->
+            val act = actRef.get() ?: return@ensureStarted
+            act.runOnUiThread {
+                val wv = wvRef.get() ?: return@runOnUiThread
+                if (!destroyed && !act.isFinishing && !act.isDestroyed && dialog.isShowing) {
+                    wv.loadUrl(url)
+                }
+            }
         }
     }
 
