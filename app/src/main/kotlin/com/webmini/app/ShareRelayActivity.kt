@@ -193,23 +193,6 @@ class ShareRelayActivity : Activity() {
         }
     }
 
-    @Suppress("DEPRECATION")
-    private fun buildClipDataFromExtras(original: Intent): ClipData? {
-        val single = original.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
-        if (single != null) {
-            return ClipData.newRawUri("shared", single)
-        }
-        val list = original.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)
-        if (!list.isNullOrEmpty()) {
-            val clip = ClipData.newRawUri("shared", list[0])
-            for (i in 1 until list.size) {
-                clip.addItem(ClipData.Item(list[i]))
-            }
-            return clip
-        }
-        return null
-    }
-
     private fun extractText(intent: Intent): String? = when (intent.action) {
         Intent.ACTION_SEND -> intent.getStringExtra(Intent.EXTRA_TEXT)
         Intent.ACTION_PROCESS_TEXT -> intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString()

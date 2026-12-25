@@ -233,8 +233,12 @@ internal object WebViewPrewarmer {
         preuploadExecutor.execute {
             if (entry.cancelled) return@execute
             try {
-                val localCopy = copyUriForPreupload(appCtx, uri, stagedName)
-                if (localCopy == null || localCopy.length() <= 0L) return@execute
+                val localCopy = copyUriForPreupload(appCtx, uri, stagedName, mime, entry)
+                if (localCopy == null || localCopy.length() <= 0L) {
+                    if (localCopy != null && localCopy.name == stagedName) runCatching { localCopy.delete() }
+                    mainHandler.post { if (preuploads[key] === entry) preuploads.remove(key) }
+                    return@execute
+                }
                 if (entry.cancelled) {
                     if (localCopy.name == stagedName) runCatching { localCopy.delete() }
                     return@execute
@@ -712,7 +716,13 @@ internal object WebViewPrewarmer {
         return "wqa_p${key}$ext"
     }
 
-    private fun copyUriForPreupload(appCtx: Context, uri: Uri, stagedName: String): File? {
+    private fun copyUriForPreupload(
+        appCtx: Context,
+        uri: Uri,
+        stagedName: String,
+        mime: String,
+        entry: PreuploadEntry,
+    ): File? {
         val dir = CacheCleaner.sharedFilesDir(appCtx)
         val dirCanon = runCatching { dir.canonicalPath }.getOrNull()
         if (uri.scheme == "content" && uri.authority == "${appCtx.packageName}.fileprovider" && dirCanon != null) {
@@ -729,20 +739,53 @@ internal object WebViewPrewarmer {
                 }
             }
         }
+        val lowerMime = mime.lowercase()
+        val lowerName = stagedName.lowercase()
+        val isCompressibleCandidate = lowerMime.startsWith("image/") ||
+            lowerName.endsWith(".jpg") || lowerName.endsWith(".jpeg") || lowerName.endsWith(".png") ||
+            lowerName.endsWith(".webp") || lowerName.endsWith(".heic") || lowerName.endsWith(".heif") ||
+            lowerName.endsWith(".pptx") || lowerName.endsWith(".docx") || lowerName.endsWith(".xlsx")
+        // Allow up to 150MB for compressible photos/OOXML docs, but fail fast above 20MB for raw non-compressible files.
+        val maxCopyBytes = if (isCompressibleCandidate) 150L * 1024L * 1024L else MAX_PREUPLOAD_BYTES
+
         val tmp = File(dir, ".preup_${System.nanoTime()}.tmp")
         val input = appCtx.contentResolver.openInputStream(uri) ?: return null
         return try {
-            input.use { src -> FileOutputStream(tmp).use { src.copyTo(it) } }
-            if (tmp.length() <= 0L) {
-                tmp.delete()
+            input.use { src ->
+                FileOutputStream(tmp).use { outStream ->
+                    val buf = ByteArray(64 * 1024)
+                    var total = 0L
+                    while (true) {
+                        if (entry.cancelled) {
+                            runCatching { tmp.delete() }
+                            return null
+                        }
+                        val n = src.read(buf)
+                        if (n <= 0) break
+                        total += n
+                        if (total > maxCopyBytes) {
+                            runCatching { tmp.delete() }
+                            return null
+                        }
+                        outStream.write(buf, 0, n)
+                    }
+                }
+            }
+            if (entry.cancelled || tmp.length() <= 0L) {
+                runCatching { tmp.delete() }
                 null
             } else {
                 val out = File(dir, stagedName)
                 if (out.exists()) out.delete()
-                if (tmp.renameTo(out)) out else tmp
+                if (tmp.renameTo(out)) {
+                    out
+                } else {
+                    runCatching { tmp.delete() }
+                    null
+                }
             }
         } catch (t: Throwable) {
-            tmp.delete()
+            runCatching { tmp.delete() }
             throw t
         }
     }

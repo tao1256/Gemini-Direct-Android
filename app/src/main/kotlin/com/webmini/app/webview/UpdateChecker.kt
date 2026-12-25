@@ -540,7 +540,17 @@ object UpdateChecker {
     }
 
     private fun resolveAsset(release: JSONObject): ReleaseAssetInfo {
-        val page = release.optString("html_url", "https://github.com/${SiteConfig.RELEASES_REPO}/releases")
+        val defaultPage = "https://github.com/${SiteConfig.RELEASES_REPO}/releases"
+        val rawPage = if (!release.isNull("html_url")) release.optString("html_url", "").trim() else ""
+        val page = if (rawPage.isNotEmpty()) {
+            runCatching {
+                val u = URI(rawPage)
+                requireAllowedGitHubUrl(u)
+                rawPage
+            }.getOrDefault(defaultPage)
+        } else {
+            defaultPage
+        }
         val assets = release.optJSONArray("assets")
         if (assets != null) {
             var fallback: ReleaseAssetInfo? = null

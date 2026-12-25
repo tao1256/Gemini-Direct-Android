@@ -146,6 +146,12 @@ class ShareHandler(private val activity: MainActivity) {
                         ?.let(uris::addAll)
                 }
                 if (uris.isNotEmpty()) {
+                    // Clear any stale single-file share state so an earlier share never leaks into this batch.
+                    pendingShareFileUri = null
+                    pendingAutoAttach = false
+                    pendingFileB64 = null
+                    pendingFileName = null
+                    pendingFileMime = null
                     fileUris = uris.toList()
                     fileMime = intent.type ?: "*/*"
                 }
@@ -199,7 +205,7 @@ class ShareHandler(private val activity: MainActivity) {
      */
     private fun handleSharedFile(fileUri: Uri, mime: String?) {
         Log.i(TAG, "handleSharedFile: $fileUri ($mime)")
-        thread(name = "share-file-copy") {
+        thread(name = "share-file-copy", isDaemon = true) {
             try {
                 val copy = copyToCache(fileUri, mime, allowInternalFileProvider = false)
                 if (copy == null) {
@@ -418,7 +424,7 @@ class ShareHandler(private val activity: MainActivity) {
     fun stageOverlayFiles(fileUris: List<Uri>, onReady: (Boolean) -> Unit) {
         val myStageToken = stageOverlayToken.incrementAndGet()
         val tokenRef = stageOverlayToken
-        thread(name = "overlay-file-copy") {
+        thread(name = "overlay-file-copy", isDaemon = true) {
             val stagedUris = mutableListOf<Uri>()
             val localItems = mutableListOf<Triple<File, String, String>>()
             for (uri in fileUris) {
@@ -506,7 +512,7 @@ class ShareHandler(private val activity: MainActivity) {
         pendingOverlayLocalFiles = emptyList()
         val token = ++currentDropToken
 
-        thread(name = "overlay-b64-encode") {
+        thread(name = "overlay-b64-encode", isDaemon = true) {
             // If ANY file or the batch total exceeds MAX_OVERLAY_INJECT_BYTES, hand the ENTIRE batch
             // over via WebView's native FileChooser stream (zero base64 RAM spike, supports 100MB-2GB files).
             val totalBatchBytes = items.sumOf { runCatching { it.first.length() }.getOrDefault(0L) }

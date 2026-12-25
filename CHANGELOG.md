@@ -2,6 +2,16 @@
 
 All notable changes to **Gemini Direct for Android** are documented in this file.
 
+## [v6.1.4] - 2026-12-25
+### Fixed & Hardened
+- 设置页内置代理浏览器加固：`SettingsActivity.onDestroy()` 主动释放内置浏览器与节点测速弹窗杜绝 `WindowLeaked`；补齐 API 21–23 域名白名单重载与初始 `url` / `html_url` 白名单及 `null` 校验；拦截非主帧 `iframe` 静默外跳；覆写 `onRenderProcessGone()` 防止渲染崩溃拖垮宿主 App；消除闭包强引用 `dialog`。
+- 修复后台下载更新包期间从主页双击退出、销毁 `MainActivity` 或离线弹窗退应用时提前杀掉内置 `mihomo` 导致下载断流的问题。
+- 收口底层边界：`EmbeddedProxyManager` 启动失败同代际安全清理 `active.yaml`；`WebViewPrewarmer` 预上传流式拷贝加取消检查与分类型上限并清理脏条目；`ShareHandler` 多文件分享反向清旧单文件状态与守护线程化。
+
+## [v6.1.3] - 2026-12-24
+### Fixed
+- 修复未开外部 VPN 时点设置页「打开 GitHub 仓库」与「MCP 连接教程」打不开的问题：启用内置代理时自动在应用内隔离浏览器弹窗中走内置代理秒开。
+
 ## [v6.1.2] - 2026-12-24
 ### Fixed
 - 根治偶发同一条提问被重复发送两次（生成两条相似新对话）的三重根因：小组件 `submitToGemini()` 增加防重入硬锁、拦截 Android 多任务 `FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY` 历史重放并持久化 `EXTRA_SUBMIT_ID` 跨进程去重、补齐 3 秒同内容防抖与 JS `sendClicked` 单次点击锁。

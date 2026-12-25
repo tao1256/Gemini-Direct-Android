@@ -46,6 +46,8 @@ class SettingsActivity : Activity() {
     private var suppressAutoUpdateSwitchListener: Boolean = false
     private var pendingInstallApk: java.io.File? = null
     private var isResumedNow: Boolean = false
+    private var activeGithubDialog: android.app.Dialog? = null
+    private var activeNodeDialog: androidx.appcompat.app.AlertDialog? = null
 
     private val updateDownloadListener = object : UpdateChecker.DownloadListener {
         override fun onStatusChanged(statusText: String) {
@@ -278,6 +280,14 @@ class SettingsActivity : Activity() {
         ) {
             EmbeddedProxyManager.scheduleIdleStop(15_000L)
         }
+    }
+
+    override fun onDestroy() {
+        runCatching { activeGithubDialog?.dismiss() }
+        activeGithubDialog = null
+        runCatching { activeNodeDialog?.dismiss() }
+        activeNodeDialog = null
+        super.onDestroy()
     }
 
     private fun refreshMcpNameUi() {
@@ -589,15 +599,19 @@ class SettingsActivity : Activity() {
             }
         }
 
+        if (isFinishing || isDestroyed) return
+        runCatching { activeNodeDialog?.dismiss() }
         val dialog = MaterialAlertDialogBuilder(this)
             .setTitle("代理节点与延迟测速")
             .setView(root)
             .setPositiveButton("全部测速", null)
             .setNegativeButton("关闭", null)
             .create()
+        activeNodeDialog = dialog
 
         dialog.setOnDismissListener {
             dismissed.set(true)
+            if (activeNodeDialog === dialog) activeNodeDialog = null
         }
 
         listView.setOnItemClickListener { _, _, position, _ ->
@@ -976,12 +990,31 @@ class SettingsActivity : Activity() {
      */
     @android.annotation.SuppressLint("SetJavaScriptEnabled")
     private fun openGitHubViaProxyOrBrowser(url: String, title: String) {
+        fun isGitHubHost(host: String?): Boolean {
+            val h = host?.trim()?.trimEnd('.')?.lowercase().orEmpty()
+            return h == "github.com" || h.endsWith(".github.com") ||
+                h == "githubusercontent.com" || h.endsWith(".githubusercontent.com") ||
+                h == "githubassets.com" || h.endsWith(".githubassets.com")
+        }
+
+        val initialUri = runCatching { Uri.parse(url) }.getOrNull()
+        val initialAllowed = initialUri != null &&
+            "https".equals(initialUri.scheme, ignoreCase = true) &&
+            isGitHubHost(initialUri.host)
+        if (!initialAllowed) {
+            openInBrowser(url)
+            return
+        }
         if (!EmbeddedProxyManager.shouldUseEmbedded(this)) {
             openInBrowser(url)
             return
         }
+        if (isFinishing || isDestroyed) return
+        runCatching { activeGithubDialog?.dismiss() }
+
         val d = resources.displayMetrics.density
         val dialog = android.app.Dialog(this, android.R.style.Theme_DeviceDefault_NoActionBar_Fullscreen)
+        activeGithubDialog = dialog
 
         val root = android.widget.LinearLayout(this).apply {
             orientation = android.widget.LinearLayout.VERTICAL
@@ -1064,13 +1097,19 @@ class SettingsActivity : Activity() {
             settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
             settings.useWideViewPort = true
             settings.loadWithOverviewMode = true
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                settings.safeBrowsingEnabled = true
+            }
         }
 
-        fun isGitHubHost(host: String?): Boolean {
-            val h = host?.trim()?.trimEnd('.')?.lowercase().orEmpty()
-            return h == "github.com" || h.endsWith(".github.com") ||
-                h == "githubusercontent.com" || h.endsWith(".githubusercontent.com") ||
-                h == "githubassets.com" || h.endsWith(".githubassets.com")
+        fun shouldAllowOrOpen(u: Uri?, isMainFrame: Boolean): Boolean {
+            if (u == null) return true
+            val scheme = u.scheme?.lowercase()
+            if (scheme == "https" && isGitHubHost(u.host)) return false
+            if (isMainFrame && (scheme == "http" || scheme == "https")) {
+                openInBrowser(u.toString())
+            }
+            return true
         }
 
         webView.webChromeClient = object : android.webkit.WebChromeClient() {
@@ -1084,11 +1123,25 @@ class SettingsActivity : Activity() {
                 view: android.webkit.WebView?,
                 request: android.webkit.WebResourceRequest?,
             ): Boolean {
-                val u = request?.url ?: return false
-                val scheme = u.scheme?.lowercase()
-                if (scheme == "https" && isGitHubHost(u.host)) return false
-                if (scheme == "http" || scheme == "https") {
-                    openInBrowser(u.toString())
+                val req = request ?: return true
+                return shouldAllowOrOpen(req.url, req.isForMainFrame)
+            }
+
+            @Deprecated("API 21-23 compatibility")
+            @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
+            override fun shouldOverrideUrlLoading(view: android.webkit.WebView?, targetUrl: String?): Boolean {
+                val parsed = targetUrl?.let { runCatching { Uri.parse(it) }.getOrNull() }
+                return shouldAllowOrOpen(parsed, isMainFrame = true)
+            }
+
+            override fun onRenderProcessGone(
+                view: android.webkit.WebView?,
+                detail: android.webkit.RenderProcessGoneDetail?,
+            ): Boolean {
+                Log.w(TAG, "In-app GitHub WebView render process gone (didCrash=${if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) detail?.didCrash() else "n/a"})")
+                runCatching { dialog.dismiss() }
+                if (!isFinishing && !isDestroyed) {
+                    Toast.makeText(this@SettingsActivity, "内置页面渲染异常，已自动关闭，可重试或外部打开", Toast.LENGTH_SHORT).show()
                 }
                 return true
             }
@@ -1121,6 +1174,7 @@ class SettingsActivity : Activity() {
         }
         var destroyed = false
         dialog.setOnDismissListener {
+            if (activeGithubDialog === dialog) activeGithubDialog = null
             if (!destroyed) {
                 destroyed = true
                 runCatching {
@@ -1134,11 +1188,14 @@ class SettingsActivity : Activity() {
 
         val actRef = java.lang.ref.WeakReference(this)
         val wvRef = java.lang.ref.WeakReference(webView)
+        val dialogRef = java.lang.ref.WeakReference(dialog)
         EmbeddedProxyManager.ensureStarted(applicationContext, applyToWebView = true) { _ ->
             val act = actRef.get() ?: return@ensureStarted
             act.runOnUiThread {
+                val live = actRef.get() ?: return@runOnUiThread
                 val wv = wvRef.get() ?: return@runOnUiThread
-                if (!destroyed && !act.isFinishing && !act.isDestroyed && dialog.isShowing) {
+                val dlg = dialogRef.get() ?: return@runOnUiThread
+                if (!destroyed && !live.isFinishing && !live.isDestroyed && dlg.isShowing) {
                     wv.loadUrl(url)
                 }
             }

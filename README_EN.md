@@ -34,7 +34,7 @@
   <img src="https://img.shields.io/github/actions/workflow/status/tao1256/Gemini-Direct-Android/build-apk.yml?label=CI&logo=github" alt="CI Status">
 </p>
 
-**[📥 Download Latest APK (v6.1.3)](https://github.com/tao1256/Gemini-Direct-Android/releases/latest)** · **[✨ Key Features](#-key-features)** · **[⚡ 3-Step Quick Start](#-3-step-quick-start)** · **[💻 Mobile-to-PC MCP](docs/MCP_GUIDE.md)** · **[🛡️ Security](#-security--privacy)** · **[📋 Changelog](CHANGELOG.md)**
+**[📥 Download Latest APK (v6.1.4)](https://github.com/tao1256/Gemini-Direct-Android/releases/latest)** · **[✨ Key Features](#-key-features)** · **[⚡ 3-Step Quick Start](#-3-step-quick-start)** · **[💻 Mobile-to-PC MCP](docs/MCP_GUIDE.md)** · **[🛡️ Security](#-security--privacy)** · **[📋 Changelog](CHANGELOG.md)**
 
 <br>
 
@@ -83,7 +83,7 @@ flowchart LR
 
 ## ⚡ 3-Step Quick Start
 
-1. **Install APK**: Download `Gemini-v6.1.3.apk` from [Latest Releases](https://github.com/tao1256/Gemini-Direct-Android/releases/latest) (Android 5.0+, ARM64 devices auto-enable the embedded core).
+1. **Install APK**: Download `Gemini-v6.1.4.apk` from [Latest Releases](https://github.com/tao1256/Gemini-Direct-Android/releases/latest) (Android 5.0+, ARM64 devices auto-enable the embedded core).
 2. **Import Subscription Once**: Long-press the app icon → **Gemini Settings** → **Network & Embedded Proxy** → paste your `https://` subscription URL or pick a local Clash YAML. Use **Nodes & Latency Test** anytime to benchmark or pin a node.
 3. **Chat & Add Widget**: Sign in with your Google account, add the **Gemini Quick-Ask Bar** widget to your home screen, and stay up to date via **Settings → Check for Updates**.
 

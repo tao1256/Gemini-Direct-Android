@@ -417,6 +417,11 @@ internal object EmbeddedProxyManager {
         } catch (t: Throwable) {
             Log.e(TAG, "Failed to exec libmihomo.so", t)
             lastError = "内核启动失败：${t.message}"
+            synchronized(lock) {
+                if (myGen == generation.get()) {
+                    runCatching { activeCfg.delete() }
+                }
+            }
             return 0
         }
         // Close child's stdin immediately so it never holds an unused pipe fd.
@@ -425,6 +430,7 @@ internal object EmbeddedProxyManager {
         synchronized(lock) {
             if (myGen != generation.get()) {
                 runCatching { proc.destroy() }
+                // Do NOT delete activeCfg here: a newer generation may have already overwritten active.yaml!
                 return 0
             }
             coreProcess = proc

@@ -370,7 +370,9 @@ internal class WebClients(private val activity: MainActivity) {
                 }
                 .setNegativeButton("退出应用") { _, _ ->
                     offlineDialog = null
-                    EmbeddedProxyManager.stopNow(activity.applicationContext, clearWebView = false)
+                    if (!com.webmini.app.webview.UpdateChecker.isDownloading()) {
+                        EmbeddedProxyManager.stopNow(activity.applicationContext, clearWebView = false)
+                    }
                     ClashAutoBridge.maybeStopOnExit(activity)
                     activity.finishAffinity()
                 }

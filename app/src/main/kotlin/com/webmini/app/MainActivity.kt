@@ -1592,7 +1592,9 @@ class MainActivity : Activity() {
                 val now = SystemClock.elapsedRealtime()
                 if (lastBackPressTime != 0L && now - lastBackPressTime <= BACK_PRESS_EXIT_TIMEOUT_MS) {
                     lastBackPressTime = 0L
-                    EmbeddedProxyManager.stopNow(applicationContext, clearWebView = false)
+                    if (!com.webmini.app.webview.UpdateChecker.isDownloading()) {
+                        EmbeddedProxyManager.stopNow(applicationContext, clearWebView = false)
+                    }
                     ClashAutoBridge.maybeStopOnExit(this)
                     // Explicitly finish() instead of Android 12+ super.onBackPressed() (moveTaskToBack)
                     // so double-back exit actually tears down MainActivity and never leaves a zombie WebView
@@ -1626,7 +1628,9 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         if (!isChangingConfigurations && isFinishing) {
-            EmbeddedProxyManager.stopNow(applicationContext, clearWebView = false)
+            if (!com.webmini.app.webview.UpdateChecker.isDownloading()) {
+                EmbeddedProxyManager.stopNow(applicationContext, clearWebView = false)
+            }
             ClashAutoBridge.maybeStopOnTaskRemoved(this)
         }
         mainHandler.removeCallbacksAndMessages(null)
