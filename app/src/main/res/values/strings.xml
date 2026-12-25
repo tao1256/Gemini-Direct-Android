@@ -128,5 +128,5 @@
     <string name="update_notif_channel_desc">显示安装包下载进度与完成提醒</string>
     <string name="update_notif_cancel">取消下载</string>
     <string name="smart_image_compress_title">图片 / 视频 / Office 智能高清压缩</string>
-    <string name="smart_image_compress_summary">照片 >450KB 压至 2560px 高清；视频 >12MB 硬件压为全 1080p HEVC/H.264；PPTX/DOCX/XLSX >3MB 自动压缩内嵌大图（不改排版公式）；关闭可传原文件</string>
+    <string name="smart_image_compress_summary">照片 >450KB 压至 2560px 高清；视频 >4MB 硬件极速压为 720p HEVC/H.264；PPTX/DOCX/XLSX >3MB 自动压缩内嵌大图（不改排版公式）；关闭可传原文件</string>
 </resources>

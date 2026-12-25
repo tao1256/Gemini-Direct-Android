@@ -17,103 +17,153 @@
         android:layout_marginBottom="12dp"
         android:orientation="vertical">
 
-        <!-- Sleek 3-pill attachment menu: Camera | Gallery | File -->
-        <LinearLayout
+        <!-- Sleek 4-pill attachment menu wrapped in HorizontalScrollView for 320-360dp / large-font safety -->
+        <HorizontalScrollView
             android:id="@+id/quick_overlay_attach_menu"
-            android:layout_width="wrap_content"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginStart="4dp"
-            android:layout_marginBottom="10dp"
-            android:orientation="horizontal"
+            android:layout_marginBottom="4dp"
+            android:clipChildren="false"
+            android:clipToPadding="false"
+            android:overScrollMode="never"
+            android:paddingStart="4dp"
+            android:paddingTop="4dp"
+            android:paddingEnd="4dp"
+            android:paddingBottom="6dp"
+            android:scrollbars="none"
             android:visibility="gone">
 
             <LinearLayout
-                android:id="@+id/quick_overlay_opt_camera"
                 android:layout_width="wrap_content"
-                android:layout_height="40dp"
-                android:background="@drawable/bg_quick_overlay_card"
-                android:clickable="true"
-                android:elevation="8dp"
-                android:focusable="true"
-                android:gravity="center_vertical"
-                android:orientation="horizontal"
-                android:paddingStart="14dp"
-                android:paddingEnd="15dp">
+                android:layout_height="wrap_content"
+                android:clipChildren="false"
+                android:clipToPadding="false"
+                android:orientation="horizontal">
 
-                <ImageView
-                    android:layout_width="17dp"
-                    android:layout_height="17dp"
-                    android:scaleType="fitCenter"
-                    android:src="@drawable/ic_opt_camera" />
-
-                <TextView
+                <LinearLayout
+                    android:id="@+id/quick_overlay_opt_camera"
                     android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="7dp"
-                    android:text="相机"
-                    android:textColor="@color/quick_overlay_text"
-                    android:textSize="13.5sp" />
-            </LinearLayout>
+                    android:layout_height="40dp"
+                    android:background="@drawable/bg_quick_overlay_card"
+                    android:clickable="true"
+                    android:contentDescription="拍照，长按拍视频"
+                    android:elevation="8dp"
+                    android:focusable="true"
+                    android:gravity="center_vertical"
+                    android:longClickable="true"
+                    android:orientation="horizontal"
+                    android:paddingStart="11dp"
+                    android:paddingEnd="12dp">
 
-            <LinearLayout
-                android:id="@+id/quick_overlay_opt_gallery"
-                android:layout_width="wrap_content"
-                android:layout_height="40dp"
-                android:layout_marginStart="8dp"
-                android:background="@drawable/bg_quick_overlay_card"
-                android:clickable="true"
-                android:elevation="8dp"
-                android:focusable="true"
-                android:gravity="center_vertical"
-                android:orientation="horizontal"
-                android:paddingStart="14dp"
-                android:paddingEnd="15dp">
+                    <ImageView
+                        android:layout_width="16dp"
+                        android:layout_height="16dp"
+                        android:scaleType="fitCenter"
+                        android:src="@drawable/ic_opt_camera" />
 
-                <ImageView
-                    android:layout_width="17dp"
-                    android:layout_height="17dp"
-                    android:scaleType="fitCenter"
-                    android:src="@drawable/ic_opt_gallery" />
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="6dp"
+                        android:singleLine="true"
+                        android:text="相机"
+                        android:textColor="@color/quick_overlay_text"
+                        android:textSize="13sp" />
+                </LinearLayout>
 
-                <TextView
+                <LinearLayout
+                    android:id="@+id/quick_overlay_opt_video"
                     android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
+                    android:layout_height="40dp"
                     android:layout_marginStart="7dp"
-                    android:text="相册"
-                    android:textColor="@color/quick_overlay_text"
-                    android:textSize="13.5sp" />
-            </LinearLayout>
+                    android:background="@drawable/bg_quick_overlay_card"
+                    android:clickable="true"
+                    android:contentDescription="拍视频"
+                    android:elevation="8dp"
+                    android:focusable="true"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:paddingStart="11dp"
+                    android:paddingEnd="12dp">
 
-            <LinearLayout
-                android:id="@+id/quick_overlay_opt_file"
-                android:layout_width="wrap_content"
-                android:layout_height="40dp"
-                android:layout_marginStart="8dp"
-                android:background="@drawable/bg_quick_overlay_card"
-                android:clickable="true"
-                android:elevation="8dp"
-                android:focusable="true"
-                android:gravity="center_vertical"
-                android:orientation="horizontal"
-                android:paddingStart="14dp"
-                android:paddingEnd="15dp">
+                    <ImageView
+                        android:layout_width="16dp"
+                        android:layout_height="16dp"
+                        android:scaleType="fitCenter"
+                        android:src="@drawable/ic_opt_video" />
 
-                <ImageView
-                    android:layout_width="17dp"
-                    android:layout_height="17dp"
-                    android:scaleType="fitCenter"
-                    android:src="@drawable/ic_opt_file" />
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="6dp"
+                        android:singleLine="true"
+                        android:text="视频"
+                        android:textColor="@color/quick_overlay_text"
+                        android:textSize="13sp" />
+                </LinearLayout>
 
-                <TextView
+                <LinearLayout
+                    android:id="@+id/quick_overlay_opt_gallery"
                     android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
+                    android:layout_height="40dp"
                     android:layout_marginStart="7dp"
-                    android:text="文件"
-                    android:textColor="@color/quick_overlay_text"
-                    android:textSize="13.5sp" />
-            </LinearLayout>
+                    android:background="@drawable/bg_quick_overlay_card"
+                    android:clickable="true"
+                    android:elevation="8dp"
+                    android:focusable="true"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:paddingStart="11dp"
+                    android:paddingEnd="12dp">
 
-        </LinearLayout>
+                    <ImageView
+                        android:layout_width="16dp"
+                        android:layout_height="16dp"
+                        android:scaleType="fitCenter"
+                        android:src="@drawable/ic_opt_gallery" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="6dp"
+                        android:singleLine="true"
+                        android:text="相册"
+                        android:textColor="@color/quick_overlay_text"
+                        android:textSize="13sp" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/quick_overlay_opt_file"
+                    android:layout_width="wrap_content"
+                    android:layout_height="40dp"
+                    android:layout_marginStart="7dp"
+                    android:background="@drawable/bg_quick_overlay_card"
+                    android:clickable="true"
+                    android:elevation="8dp"
+                    android:focusable="true"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:paddingStart="11dp"
+                    android:paddingEnd="12dp">
+
+                    <ImageView
+                        android:layout_width="16dp"
+                        android:layout_height="16dp"
+                        android:scaleType="fitCenter"
+                        android:src="@drawable/ic_opt_file" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="6dp"
+                        android:singleLine="true"
+                        android:text="文件"
+                        android:textColor="@color/quick_overlay_text"
+                        android:textSize="13sp" />
+                </LinearLayout>
+
+            </LinearLayout>
+        </HorizontalScrollView>
 
         <!-- Horizontally scrollable multi-attachment chip strip right above the pill -->
         <HorizontalScrollView
@@ -133,6 +183,192 @@
                 android:layout_height="wrap_content"
                 android:orientation="horizontal" />
         </HorizontalScrollView>
+
+        <!-- Dynamic model & thinking-level selector menu -->
+        <LinearLayout
+            android:id="@+id/quick_overlay_model_menu"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="4dp"
+            android:layout_marginEnd="4dp"
+            android:layout_marginBottom="8dp"
+            android:background="@drawable/bg_quick_overlay_card"
+            android:clickable="true"
+            android:elevation="10dp"
+            android:focusable="true"
+            android:orientation="vertical"
+            android:paddingStart="12dp"
+            android:paddingTop="11dp"
+            android:paddingEnd="12dp"
+            android:paddingBottom="12dp"
+            android:visibility="gone">
+
+            <ScrollView
+                android:id="@+id/quick_overlay_model_menu_scroll"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:overScrollMode="never"
+                android:scrollbars="none">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="2dp"
+                        android:layout_marginBottom="7dp"
+                        android:letterSpacing="0.04"
+                        android:text="模型"
+                        android:textColor="@color/quick_bar_hint"
+                        android:textSize="11.5sp" />
+
+                    <LinearLayout
+                        android:id="@+id/quick_overlay_model_list"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical" />
+
+                    <LinearLayout
+                        android:id="@+id/quick_overlay_thinking_section"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical"
+                        android:visibility="gone">
+
+                        <View
+                            android:layout_width="match_parent"
+                            android:layout_height="1dp"
+                            android:layout_marginTop="10dp"
+                            android:layout_marginBottom="9dp"
+                            android:alpha="0.22"
+                            android:background="@color/quick_bar_hint" />
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="2dp"
+                            android:layout_marginBottom="7dp"
+                            android:letterSpacing="0.04"
+                            android:text="思考强度"
+                            android:textColor="@color/quick_bar_hint"
+                            android:textSize="11.5sp" />
+
+                        <LinearLayout
+                            android:id="@+id/quick_overlay_thinking_row"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:orientation="horizontal" />
+                    </LinearLayout>
+                </LinearLayout>
+            </ScrollView>
+        </LinearLayout>
+
+        <!-- Compact mode switcher ([对话 | 任务]) + model & thinking-level capsule right above the input bar -->
+        <LinearLayout
+            android:id="@+id/quick_overlay_controls_row"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="4dp"
+            android:layout_marginEnd="4dp"
+            android:layout_marginBottom="8dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <LinearLayout
+                android:id="@+id/quick_overlay_mode_switch"
+                android:layout_width="wrap_content"
+                android:layout_height="32dp"
+                android:layout_marginEnd="8dp"
+                android:background="@drawable/bg_quick_overlay_card"
+                android:elevation="6dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:padding="3dp"
+                android:visibility="gone">
+
+                <TextView
+                    android:id="@+id/quick_overlay_mode_chat"
+                    android:layout_width="wrap_content"
+                    android:layout_height="match_parent"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:gravity="center"
+                    android:paddingStart="11dp"
+                    android:paddingEnd="11dp"
+                    android:singleLine="true"
+                    android:text="对话"
+                    android:textColor="@color/quick_bar_icon_tint"
+                    android:textSize="12sp" />
+
+                <TextView
+                    android:id="@+id/quick_overlay_mode_task"
+                    android:layout_width="wrap_content"
+                    android:layout_height="match_parent"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:gravity="center"
+                    android:paddingStart="11dp"
+                    android:paddingEnd="11dp"
+                    android:singleLine="true"
+                    android:text="任务"
+                    android:textColor="@color/quick_bar_hint"
+                    android:textSize="12sp" />
+            </LinearLayout>
+
+            <FrameLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:clipChildren="false"
+                android:clipToPadding="false">
+
+                <LinearLayout
+                    android:id="@+id/quick_overlay_model_chip"
+                    android:layout_width="wrap_content"
+                    android:layout_height="32dp"
+                    android:background="@drawable/bg_quick_overlay_card"
+                    android:clickable="true"
+                    android:contentDescription="选择模型和思考强度"
+                    android:elevation="6dp"
+                    android:focusable="true"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:paddingStart="11dp"
+                    android:paddingEnd="10dp">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="✦"
+                        android:textColor="@color/quick_bar_icon_tint"
+                        android:textSize="12sp" />
+
+                    <TextView
+                        android:id="@+id/quick_overlay_model_chip_text"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="5dp"
+                        android:layout_weight="1"
+                        android:ellipsize="end"
+                        android:maxLines="1"
+                        android:text="模型"
+                        android:textColor="@color/quick_overlay_text"
+                        android:textSize="12.5sp" />
+
+                    <TextView
+                        android:id="@+id/quick_overlay_model_chip_arrow"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="5dp"
+                        android:text="▾"
+                        android:textColor="@color/quick_bar_hint"
+                        android:textSize="11sp" />
+                </LinearLayout>
+            </FrameLayout>
+        </LinearLayout>
 
         <LinearLayout
             android:id="@+id/quick_overlay_card"

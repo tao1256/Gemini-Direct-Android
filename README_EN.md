@@ -30,11 +30,11 @@
   <img src="https://img.shields.io/badge/No%20GMS-Huawei%20%2F%20HarmonyOS%20Ready-10B981" alt="No GMS">
   <img src="https://img.shields.io/badge/Zero%20VPN%20Slot-55ms%20mihomo-0EA5E9" alt="Zero VPN">
   <img src="https://img.shields.io/badge/Permissions-No%20Overlay%20Needed-64748B" alt="Minimal Permissions">
-  <img src="https://img.shields.io/badge/Media-1080p%20Video%20%26%20Office%20Compress-8B5CF6" alt="Media3">
+  <img src="https://img.shields.io/badge/Media-720p%20Video%20%26%20Office%20Compress-8B5CF6" alt="Media3">
   <img src="https://img.shields.io/github/actions/workflow/status/tao1256/Gemini-Direct-Android/build-apk.yml?label=CI&logo=github" alt="CI Status">
 </p>
 
-**[📥 Download Latest APK (v6.1.4)](https://github.com/tao1256/Gemini-Direct-Android/releases/latest)** · **[✨ Key Features](#-key-features)** · **[⚡ 3-Step Quick Start](#-3-step-quick-start)** · **[💻 Mobile-to-PC MCP](docs/MCP_GUIDE.md)** · **[🛡️ Security](#-security--privacy)** · **[📋 Changelog](CHANGELOG.md)**
+**[📥 Download Latest APK (v6.2)](https://github.com/tao1256/Gemini-Direct-Android/releases/latest)** · **[✨ Key Features](#-key-features)** · **[⚡ 3-Step Quick Start](#-3-step-quick-start)** · **[💻 Mobile-to-PC MCP](docs/MCP_GUIDE.md)** · **[🛡️ Security](#-security--privacy)** · **[📋 Changelog](CHANGELOG.md)**
 
 <br>
 
@@ -55,11 +55,12 @@
 
 | | Feature | What You Get |
 | :---: | :--- | :--- |
-| ⚡ | **Zero-Latency Home-Screen Widget** | Tap the widget to type or attach photos while the app silently warms up the proxy core and Gemini page in the background — hitting Send delivers almost instantaneously, and dismissing reclaims everything after 10 s with zero standby drain. |
-| 🖼️ | **Background Pre-Upload + Instant Undo** | Photos selected or captured in the widget are HD-compressed and pre-uploaded while you type; tapping a thumbnail to crop/annotate or hitting `×` immediately aborts and removes the old image (fail-closed reload if unconfirmed) so unedited images never leak. |
-| 🚀 | **Configure Once, Zero VPN Slot** | Supports **HTTPS subscriptions (Clash YAML / Base64 / `vmess` / `vless` / `trojan` / `ss` / `hy2`)** and local YAML; process-scoped `ProxyController` routing automatically yields whenever you manually enable an external system VPN. |
-| 🎛️ | **Node Switcher, Latency Test & 7-Day Auto-Refresh** | Built-in **Nodes & Latency Test** dialog in Settings: concurrent latency badges, one-tap switch between **Auto Tiered Routing** (Residential → Non-HK/MO → `HKMO-AI` hot backup → Metered) and **Manual Pinning**, plus optional **7-day silent subscription refresh**. |
-| 🎬 | **Smart HD Media Compression** | **Images**: `>450 KB` → crisp 2560px (1440px tall-screenshot guard, 32-bit color, ~10× faster);<br>**Videos**: `>12 MB` → Jetpack Media3 hardware **1080p** HEVC/H.264 (+ HDR→SDR, 80%–90%+ smaller);<br>**Office**: `>3 MB` `.pptx`/`.docx`/`.xlsx` → compresses embedded media only (**100% lossless text, formulas, charts & layout**). |
+| ⚡ | **Zero-Latency Home-Screen Widget** | Tap the widget to type, shoot photos/videos, or attach files while the app silently warms up the proxy core and Gemini page in the background — hitting Send delivers almost instantaneously, and dismissing reclaims everything after 10 s with zero standby drain. |
+| 🎛️ | **Widget `Chat / Task` & Live Model / Thinking Switcher** | Zero-hardcoding live DOM catalog sync across Free / Pro / Ultra accounts (greyed-out `🔒` lock badges for unavailable tiers); switch between **Chat / Task**, models, and thinking levels silently offscreen (~100–200 ms, zero menu flash) before sending. |
+| 🎥 | **Photo & Video Capture, Preview & Background Pre-Upload** | 4-pill attachment bar (`Camera \| Video \| Gallery \| File`, plus long-press `Camera`/`Retake` for video); both photos and videos compress & pre-upload in dual background threads while you type; tap thumbnails to crop/annotate images or **play videos full-screen**, with instant undo on `×` and zero rotation loss. |
+| 🚀 | **Configure Once, Zero VPN Slot** | Supports **HTTPS subscriptions (Clash YAML / Base64 / `vmess` / `vless` / `trojan` / `ss` / `hy2`)** and local YAML (auto-migrating `v5.4–v5.8` legacy configs); process-scoped `ProxyController` routing automatically yields whenever you manually enable an external system VPN. |
+| 🧭 | **Node Switcher, Latency Test & 7-Day Auto-Refresh** | Built-in **Nodes & Latency Test** dialog in Settings: concurrent latency badges, one-tap switch between **Auto Tiered Routing** (Residential → Non-HK/MO → `HKMO-AI` hot backup → Metered) and **Manual Pinning**, plus optional **7-day silent subscription refresh**. |
+| 🎬 | **Smart HD Media Compression** | **Images**: `>450 KB` → crisp 2560px (1440px tall-screenshot guard, 32-bit color, ~10× faster);<br>**Videos**: `>4 MB` → Jetpack Media3 hardware **720p @ 15fps @ 1.2 Mbps** HEVC/H.264 (+ HDR→SDR, 90%–95%+ smaller + background pre-upload);<br>**Office**: `>3 MB` `.pptx`/`.docx`/`.xlsx` → compresses embedded media only (**100% lossless text, formulas, charts & layout**). |
 | 💻 | **One-Tap `@MCP` PC Control** | Set your Gemini web MCP connector name in Settings and tap 💻 in the composer or widget to attach `@ConnectorName` in one tap ([Setup Guide](docs/MCP_GUIDE.md)). |
 | 📤 | **Multi-File System Share** | Full `ACTION_SEND_MULTIPLE` support: share up to **10** images, videos, PDFs, or Office files directly from Gallery / Files into Gemini with automatic batch compression. |
 | 🔄 | **In-App Proxy Updates with Notification Progress** | Update directly from Settings over the embedded proxy with a **live notification progress bar + Cancel action**, proxy kept alive until finished, and strict **SHA-256 + signing certificate verification**. |
@@ -71,8 +72,8 @@
 
 ```mermaid
 flowchart LR
-    A["📱 Home Widget / System Share / App"] --> B["⚡ Silent Pre-Warm & Pre-Upload\n(Instant Fail-Closed Cancel)"]
-    A --> C["🗜️ Local Smart Compression\nImage 2560px · Video 1080p · Office Media"]
+    A["📱 Home Widget / System Share / App"] --> B["⚡ Silent Pre-Warm · Model Pre-Switch · Pre-Upload\n(Dual-Thread Photo/Video · Instant Fail-Closed Cancel)"]
+    A --> C["🗜️ Local Smart Compression\nImage 2560px · Video 720p · Office Media"]
     B --> D["🌐 Chromium WebView\n(Process-level ProxyController · 0 VPN Slot)"]
     C --> B
     D -->|"Allowlisted Domains Only\n127.0.0.1 Ephemeral Port"| E["🛡️ Embedded mihomo Core\n(55ms Start · Bearer Auth · MATCH,REJECT)"]
@@ -83,7 +84,7 @@ flowchart LR
 
 ## ⚡ 3-Step Quick Start
 
-1. **Install APK**: Download `Gemini-v6.1.4.apk` from [Latest Releases](https://github.com/tao1256/Gemini-Direct-Android/releases/latest) (Android 5.0+, ARM64 devices auto-enable the embedded core).
+1. **Install APK**: Download `Gemini-v6.2.apk` from [Latest Releases](https://github.com/tao1256/Gemini-Direct-Android/releases/latest) (Android 5.0+, ARM64 devices auto-enable the embedded core).
 2. **Import Subscription Once**: Long-press the app icon → **Gemini Settings** → **Network & Embedded Proxy** → paste your `https://` subscription URL or pick a local Clash YAML. Use **Nodes & Latency Test** anytime to benchmark or pin a node.
 3. **Chat & Add Widget**: Sign in with your Google account, add the **Gemini Quick-Ask Bar** widget to your home screen, and stay up to date via **Settings → Check for Updates**.
 
@@ -126,7 +127,7 @@ See [BUILD.md](BUILD.md) and [CONTRIBUTING.md](CONTRIBUTING.md).
 
 - **[Webmini](https://github.com/MrHuaweiFan/webmini)** & **[WebGPT](https://github.com/MrHuaweiFan/WebGPT)** (MIT) — WebView container foundation.
 - **[MetaCubeX/mihomo](https://github.com/MetaCubeX/mihomo)** (GPL-3.0) — Unmodified official core downloaded & verified at build time.
-- **[AndroidX Media3](https://github.com/androidx/media)** (Apache-2.0) — Hardware 1080p video compression.
+- **[AndroidX Media3](https://github.com/androidx/media)** (Apache-2.0) — Hardware 720p video compression.
 - Licensed under **[MIT License](LICENSE)** (see [NOTICE.md](NOTICE.md) for derivative & third-party notices).
 
 ---

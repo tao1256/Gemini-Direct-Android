@@ -7,12 +7,15 @@ import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.ImageDecoder
 import android.graphics.Outline
+import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -22,6 +25,7 @@ import android.text.Editable
 import android.text.TextUtils
 import android.text.TextWatcher
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewOutlineProvider
@@ -33,6 +37,7 @@ import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.core.app.ActivityCompat
@@ -72,20 +77,75 @@ class QuickAskOverlayActivity : Activity() {
     private lateinit var mcpBtn: View
     private lateinit var mcpIcon: ImageView
     private lateinit var sendBtn: View
+    private lateinit var modeSwitch: View
+    private lateinit var modeChatTab: TextView
+    private lateinit var modeTaskTab: TextView
+    private lateinit var modelChip: View
+    private lateinit var modelChipText: TextView
+    private lateinit var modelChipArrow: TextView
+    private lateinit var modelMenu: View
+    private lateinit var modelMenuScroll: ScrollView
+    private lateinit var modelList: LinearLayout
+    private lateinit var thinkingSection: View
+    private lateinit var thinkingRow: LinearLayout
+
+    private val autoHideModelMenuRunnable = Runnable {
+        if (!isFinishing && !isDestroyed) setModelMenuVisible(false)
+    }
 
     private var mountMcp = false
     private var attachMenuOpen = false
+    private var modelMenuOpen = false
+    private var modelCatalog = ModelCatalog()
+    private var selectedMode = ModelCatalog.MODE_CHAT
+    private var selectedModel = ""
+    private var selectedThinking = ""
+    private var userModifiedMode = false
+    private var userModifiedModelOrThinking = false
     private var submittedToMain = false
     private var initialPrewarmFired = false
     private var waitingForSystemPicker = false
     private var isOverlayForeground = false
     private var cameraShotSeq = 0
+    private var videoShotSeq = 0
+    private var pendingCameraPermForVideo = false
     private val attachments = mutableListOf<AttachedItem>()
     private val thumbViews = IdentityHashMap<AttachedItem, ImageView>()
     private val thumbExecutor = Executors.newFixedThreadPool(2)
     private var activeEditorDialog: android.app.Dialog? = null
+    private var activeVideoPreviewHandle: QuickVideoPreviewDialog.PreviewHandle? = null
     private var pendingCameraUri: Uri? = null
     private var pendingCameraFile: File? = null
+    private var pendingVideoUri: Uri? = null
+    private var pendingVideoFile: File? = null
+
+    private val modelCatalogListener: (ModelCatalog) -> Unit = { updated ->
+        if (!isFinishing && !isDestroyed) {
+            modelCatalog = updated
+            if (!updated.hasTaskMode) {
+                selectedMode = ModelCatalog.MODE_CHAT
+                userModifiedMode = false
+            } else if (!userModifiedMode) {
+                selectedMode = updated.currentMode
+            }
+            val bucket = modelCatalog.forMode(selectedMode)
+            if (!userModifiedModelOrThinking) {
+                selectedModel = resolveEffectiveModel(bucket, preferred = "")
+                selectedThinking = resolveEffectiveThinking(bucket, preferred = "")
+            } else {
+                if (selectedModel.isEmpty()) selectedModel = resolveEffectiveModel(bucket, preferred = "")
+                selectedThinking = if (bucket.hasThinkingMenu || bucket.thinkingLevels.isNotEmpty()) {
+                    resolveEffectiveThinking(bucket, preferred = selectedThinking)
+                } else {
+                    ""
+                }
+            }
+            renderModeSwitch()
+            renderModelChip()
+            renderMcpState()
+            if (modelMenuOpen) renderModelMenuContents()
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -118,16 +178,65 @@ class QuickAskOverlayActivity : Activity() {
         mcpBtn = findViewById(R.id.quick_overlay_mcp)
         mcpIcon = findViewById(R.id.quick_overlay_mcp_icon)
         sendBtn = findViewById(R.id.quick_overlay_send)
+        modeSwitch = findViewById(R.id.quick_overlay_mode_switch)
+        modeChatTab = findViewById(R.id.quick_overlay_mode_chat)
+        modeTaskTab = findViewById(R.id.quick_overlay_mode_task)
+        modelChip = findViewById(R.id.quick_overlay_model_chip)
+        modelChipText = findViewById(R.id.quick_overlay_model_chip_text)
+        modelChipArrow = findViewById(R.id.quick_overlay_model_chip_arrow)
+        modelMenu = findViewById(R.id.quick_overlay_model_menu)
+        modelMenuScroll = findViewById(R.id.quick_overlay_model_menu_scroll)
+        modelList = findViewById(R.id.quick_overlay_model_list)
+        thinkingSection = findViewById(R.id.quick_overlay_thinking_section)
+        thinkingRow = findViewById(R.id.quick_overlay_thinking_row)
+
+        modelCatalog = ModelCatalogStore.load(this)
+        selectedMode = if (modelCatalog.hasTaskMode) modelCatalog.currentMode else ModelCatalog.MODE_CHAT
+        val initBucket = modelCatalog.forMode(selectedMode)
+        selectedModel = resolveEffectiveModel(initBucket, preferred = "")
+        selectedThinking = resolveEffectiveThinking(initBucket, preferred = "")
+
+        if (savedInstanceState != null) {
+            restoreOverlayInstanceState(savedInstanceState)
+        }
+
+        modeChatTab.setOnClickListener { switchModeTo(ModelCatalog.MODE_CHAT) }
+        modeTaskTab.setOnClickListener { switchModeTo(ModelCatalog.MODE_TASK) }
 
         scrim.setOnClickListener { dismissOverlay() }
         card.setOnClickListener { /* absorb taps */ }
+        modelMenu.setOnClickListener { /* absorb taps */ }
 
-        attachBtn.setOnClickListener { setAttachMenuVisible(!attachMenuOpen) }
-        findViewById<View>(R.id.quick_overlay_opt_camera).setOnClickListener {
+        modelChip.setOnClickListener {
+            if (attachMenuOpen) setAttachMenuVisible(false, animate = false)
+            setModelMenuVisible(!modelMenuOpen)
+        }
+
+        attachBtn.setOnClickListener {
+            if (modelMenuOpen) setModelMenuVisible(false, animate = false)
+            setAttachMenuVisible(!attachMenuOpen)
+        }
+        findViewById<View>(R.id.quick_overlay_opt_camera).apply {
+            setOnClickListener {
+                setAttachMenuVisible(false)
+                initialPrewarmFired = true
+                WebViewPrewarmer.keepAlive(applicationContext)
+                launchCameraCapture()
+            }
+            setOnLongClickListener {
+                it.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                setAttachMenuVisible(false)
+                initialPrewarmFired = true
+                WebViewPrewarmer.keepAlive(applicationContext)
+                launchVideoCapture()
+                true
+            }
+        }
+        findViewById<View>(R.id.quick_overlay_opt_video).setOnClickListener {
             setAttachMenuVisible(false)
             initialPrewarmFired = true
             WebViewPrewarmer.keepAlive(applicationContext)
-            launchCameraCapture()
+            launchVideoCapture()
         }
         findViewById<View>(R.id.quick_overlay_opt_gallery).setOnClickListener {
             setAttachMenuVisible(false)
@@ -170,23 +279,118 @@ class QuickAskOverlayActivity : Activity() {
         }
 
         renderMcpState()
+        renderModeSwitch()
+        renderModelChip()
         renderAttachmentState()
         renderSendState()
-        animateEntrance(openKeyboard = !openAttachMenuNow)
-        if (openAttachMenuNow) {
-            setAttachMenuVisible(true, animate = true)
+        if (savedInstanceState == null) {
+            animateEntrance(openKeyboard = !openAttachMenuNow)
+            if (openAttachMenuNow) {
+                setAttachMenuVisible(true, animate = true)
+            }
+        } else {
+            for (item in attachments) {
+                if ((isImageItem(item) || isVideoItem(item)) && item.thumb == null) loadThumbnailAsync(item)
+            }
+            if (!waitingForSystemPicker) focusKeyboard()
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(STATE_MOUNT_MCP, mountMcp)
+        outState.putString(STATE_SELECTED_MODE, selectedMode)
+        outState.putString(STATE_SELECTED_MODEL, selectedModel)
+        outState.putString(STATE_SELECTED_THINKING, selectedThinking)
+        outState.putBoolean(STATE_USER_MOD_MODE, userModifiedMode)
+        outState.putBoolean(STATE_USER_MOD_MODEL, userModifiedModelOrThinking)
+        outState.putBoolean(STATE_WAITING_PICKER, waitingForSystemPicker)
+        outState.putBoolean(STATE_INITIAL_PREWARM, initialPrewarmFired)
+        outState.putInt(STATE_CAMERA_SEQ, cameraShotSeq)
+        outState.putInt(STATE_VIDEO_SEQ, videoShotSeq)
+        outState.putBoolean(STATE_PERM_FOR_VIDEO, pendingCameraPermForVideo)
+        pendingCameraUri?.let { outState.putString(STATE_PENDING_CAM_URI, it.toString()) }
+        pendingCameraFile?.let { outState.putString(STATE_PENDING_CAM_FILE, it.absolutePath) }
+        pendingVideoUri?.let { outState.putString(STATE_PENDING_VID_URI, it.toString()) }
+        pendingVideoFile?.let { outState.putString(STATE_PENDING_VID_FILE, it.absolutePath) }
+        outState.putStringArrayList(STATE_ATTACH_URIS, ArrayList(attachments.map { it.uri.toString() }))
+        outState.putStringArrayList(STATE_ATTACH_MIMES, ArrayList(attachments.map { it.mime }))
+        outState.putStringArrayList(STATE_ATTACH_NAMES, ArrayList(attachments.map { it.name }))
+        outState.putLongArray(STATE_ATTACH_KEYS, attachments.map { it.preuploadKey }.toLongArray())
+    }
+
+    private fun restoreOverlayInstanceState(state: Bundle) {
+        mountMcp = state.getBoolean(STATE_MOUNT_MCP, mountMcp)
+        userModifiedMode = state.getBoolean(STATE_USER_MOD_MODE, false)
+        userModifiedModelOrThinking = state.getBoolean(STATE_USER_MOD_MODEL, false)
+        waitingForSystemPicker = state.getBoolean(STATE_WAITING_PICKER, false)
+        initialPrewarmFired = state.getBoolean(STATE_INITIAL_PREWARM, false)
+        cameraShotSeq = state.getInt(STATE_CAMERA_SEQ, 0)
+        videoShotSeq = state.getInt(STATE_VIDEO_SEQ, 0)
+        pendingCameraPermForVideo = state.getBoolean(STATE_PERM_FOR_VIDEO, false)
+        state.getString(STATE_SELECTED_MODE)?.let { savedMode ->
+            if (modelCatalog.hasTaskMode || savedMode == ModelCatalog.MODE_CHAT) {
+                selectedMode = ModelCatalogStore.sanitizeMode(savedMode).ifEmpty { ModelCatalog.MODE_CHAT }
+            }
+        }
+        state.getString(STATE_SELECTED_MODEL)?.takeIf { it.isNotEmpty() }?.let { selectedModel = it }
+        state.getString(STATE_SELECTED_THINKING)?.let { selectedThinking = it }
+        state.getString(STATE_PENDING_CAM_URI)?.takeIf { it.isNotEmpty() }?.let {
+            pendingCameraUri = runCatching { Uri.parse(it) }.getOrNull()
+        }
+        state.getString(STATE_PENDING_CAM_FILE)?.takeIf { it.isNotEmpty() }?.let {
+            pendingCameraFile = File(it)
+        }
+        state.getString(STATE_PENDING_VID_URI)?.takeIf { it.isNotEmpty() }?.let {
+            pendingVideoUri = runCatching { Uri.parse(it) }.getOrNull()
+        }
+        state.getString(STATE_PENDING_VID_FILE)?.takeIf { it.isNotEmpty() }?.let {
+            pendingVideoFile = File(it)
+        }
+        val uris = state.getStringArrayList(STATE_ATTACH_URIS).orEmpty()
+        val mimes = state.getStringArrayList(STATE_ATTACH_MIMES).orEmpty()
+        val names = state.getStringArrayList(STATE_ATTACH_NAMES).orEmpty()
+        val keys = state.getLongArray(STATE_ATTACH_KEYS) ?: LongArray(0)
+        attachments.clear()
+        for (i in uris.indices) {
+            val uri = runCatching { Uri.parse(uris[i]) }.getOrNull() ?: continue
+            val mime = mimes.getOrNull(i) ?: "*/*"
+            val name = names.getOrNull(i) ?: "已选附件"
+            val key = if (i < keys.size) keys[i] else -1L
+            attachments.add(AttachedItem(uri, mime, name, thumb = null, preuploadKey = key))
         }
     }
 
     override fun onStart() {
         super.onStart()
         isOverlayForeground = true
+        ModelCatalogStore.addListener(modelCatalogListener)
+        val latest = ModelCatalogStore.load(this)
+        modelCatalog = latest
+        if (!latest.hasTaskMode) {
+            selectedMode = ModelCatalog.MODE_CHAT
+            userModifiedMode = false
+        } else if (!userModifiedMode) {
+            selectedMode = latest.currentMode
+        }
+        val bucket = latest.forMode(selectedMode)
+        if (!userModifiedModelOrThinking) {
+            selectedModel = resolveEffectiveModel(bucket, preferred = "")
+            selectedThinking = resolveEffectiveThinking(bucket, preferred = "")
+        } else if (!bucket.hasThinkingMenu && bucket.thinkingLevels.isEmpty()) {
+            selectedThinking = ""
+        }
+        renderModeSwitch()
+        renderModelChip()
+        renderMcpState()
+        if (modelMenuOpen) renderModelMenuContents()
     }
 
     override fun onResume() {
         super.onResume()
         isOverlayForeground = true
         waitingForSystemPicker = false
+        activeVideoPreviewHandle?.resumeFromBackground()
         if (!submittedToMain && initialPrewarmFired) {
             // Pin prewarmed WebView alive (cancel any 10s exit/picker countdown) while overlay is open!
             WebViewPrewarmer.keepAlive(applicationContext)
@@ -196,9 +400,22 @@ class QuickAskOverlayActivity : Activity() {
         }
     }
 
+    override fun onPause() {
+        activeVideoPreviewHandle?.pauseForBackground()
+        super.onPause()
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (modelMenuOpen && ::modelMenuScroll.isInitialized) {
+            applyModelMenuMaxHeight()
+        }
+    }
+
     override fun onStop() {
         super.onStop()
         isOverlayForeground = false
+        ModelCatalogStore.removeListener(modelCatalogListener)
         if (!submittedToMain && !isChangingConfigurations && !MainActivity.isCurrentlyForeground()) {
             if (waitingForSystemPicker) {
                 // User is temporarily inside system Camera/Gallery/File picker: keep warm with 5m safety cap.
@@ -216,9 +433,22 @@ class QuickAskOverlayActivity : Activity() {
         super.onNewIntent(intent)
         setIntent(intent)
         submittedToMain = false
+        sendBtn.isEnabled = true
+        modelMenu.removeCallbacks(autoHideModelMenuRunnable)
         mountMcp = intent.getBooleanExtra(LocalNotifier.EXTRA_MOUNT_MCP, false)
+        userModifiedMode = false
+        userModifiedModelOrThinking = false
+        modelCatalog = ModelCatalogStore.load(this)
+        selectedMode = if (modelCatalog.hasTaskMode) modelCatalog.currentMode else ModelCatalog.MODE_CHAT
+        val bucket = modelCatalog.forMode(selectedMode)
+        selectedModel = resolveEffectiveModel(bucket, preferred = "")
+        selectedThinking = resolveEffectiveThinking(bucket, preferred = "")
+        setModelMenuVisible(false, animate = false)
+        WebViewPrewarmer.keepAlive(applicationContext)
         val openAttachMenuNow = intent.getBooleanExtra(LocalNotifier.EXTRA_OPEN_ATTACH, false)
         renderMcpState()
+        renderModeSwitch()
+        renderModelChip()
         renderSendState()
         if (openAttachMenuNow) {
             hideKeyboard()
@@ -226,6 +456,354 @@ class QuickAskOverlayActivity : Activity() {
         } else {
             setAttachMenuVisible(false, animate = false)
             focusKeyboard()
+        }
+    }
+
+    private fun applyModelMenuMaxHeight() {
+        val maxMenuH = (resources.displayMetrics.heightPixels * 0.34f).toInt()
+            .coerceAtLeast((160f * resources.displayMetrics.density).toInt())
+        modelMenuScroll.layoutParams = modelMenuScroll.layoutParams.apply {
+            height = LinearLayout.LayoutParams.WRAP_CONTENT
+        }
+        modelMenuScroll.post {
+            if (!isFinishing && !isDestroyed && modelMenuOpen && modelMenuScroll.height > maxMenuH) {
+                modelMenuScroll.layoutParams = modelMenuScroll.layoutParams.apply { height = maxMenuH }
+            }
+        }
+    }
+
+    private fun setModelMenuVisible(visible: Boolean, animate: Boolean = true) {
+        modelMenu.removeCallbacks(autoHideModelMenuRunnable)
+        modelMenuOpen = visible
+        modelChipArrow.animate().rotation(if (visible) 180f else 0f).setDuration(150L).start()
+        if (visible) {
+            renderModelMenuContents()
+            // Cap menu scroll height so soft keyboard + attachment strip can never clip the top off screen.
+            applyModelMenuMaxHeight()
+            modelMenu.visibility = View.VISIBLE
+            if (animate) {
+                modelMenu.alpha = 0f
+                modelMenu.translationY = 10f * resources.displayMetrics.density
+                modelMenu.animate()
+                    .alpha(1f)
+                    .translationY(0f)
+                    .setDuration(160L)
+                    .setInterpolator(DecelerateInterpolator())
+                    .start()
+            } else {
+                modelMenu.alpha = 1f
+                modelMenu.translationY = 0f
+            }
+        } else {
+            modelMenu.visibility = View.GONE
+        }
+    }
+
+    private fun resolveEffectiveModel(bucket: ModeCatalog, preferred: String): String {
+        val unlocked = bucket.models.filter { !it.locked }
+        if (preferred.isNotEmpty() && unlocked.any { it.name.equals(preferred, ignoreCase = true) }) {
+            return unlocked.first { it.name.equals(preferred, ignoreCase = true) }.name
+        }
+        if (bucket.currentModel.isNotEmpty()) {
+            val curOpt = bucket.models.firstOrNull { it.name.equals(bucket.currentModel, ignoreCase = true) }
+            if (curOpt == null || !curOpt.locked) return bucket.currentModel
+        }
+        return unlocked.firstOrNull()?.name ?: bucket.currentModel
+    }
+
+    private fun resolveEffectiveThinking(bucket: ModeCatalog, preferred: String): String {
+        val supports = bucket.hasThinkingMenu || bucket.thinkingLevels.isNotEmpty()
+        if (!supports) return ""
+        if (preferred.isNotEmpty() && (bucket.thinkingLevels.isEmpty() || bucket.thinkingLevels.any { it.name.equals(preferred, ignoreCase = true) })) {
+            return preferred
+        }
+        if (bucket.currentThinking.isNotEmpty()) return bucket.currentThinking
+        return bucket.thinkingLevels.firstOrNull()?.name.orEmpty()
+    }
+
+    private fun switchModeTo(targetMode: String) {
+        if (targetMode == selectedMode) return
+        if (attachMenuOpen) setAttachMenuVisible(false, animate = false)
+        selectedMode = targetMode
+        userModifiedMode = true
+        val bucket = modelCatalog.forMode(targetMode)
+        selectedModel = resolveEffectiveModel(bucket, preferred = selectedModel)
+        selectedThinking = resolveEffectiveThinking(bucket, preferred = selectedThinking)
+        renderModeSwitch()
+        renderModelChip()
+        renderMcpState()
+        if (modelMenuOpen) renderModelMenuContents()
+        WebViewPrewarmer.requestModelSwitch(applicationContext, selectedMode, selectedModel, selectedThinking)
+    }
+
+    private fun renderModeSwitch() {
+        if (!modelCatalog.hasTaskMode) {
+            modeSwitch.visibility = View.GONE
+            return
+        }
+        modeSwitch.visibility = View.VISIBLE
+        modeChatTab.text = modelCatalog.chatTabLabel
+        modeTaskTab.text = modelCatalog.taskTabLabel
+        val d = resources.displayMetrics.density
+        val night = isNightMode()
+        val accentText = ContextCompat.getColor(this, R.color.quick_bar_icon_tint)
+        val hintColor = ContextCompat.getColor(this, R.color.quick_bar_hint)
+
+        fun styleTab(tv: TextView, selected: Boolean) {
+            if (selected) {
+                tv.background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = 13f * d
+                    setColor(if (night) 0xFF1F3660.toInt() else 0xFFE6F0FF.toInt())
+                }
+                tv.setTextColor(accentText)
+                tv.typeface = Typeface.DEFAULT_BOLD
+            } else {
+                tv.background = null
+                tv.setTextColor(hintColor)
+                tv.typeface = Typeface.DEFAULT
+            }
+        }
+        styleTab(modeChatTab, selectedMode != ModelCatalog.MODE_TASK)
+        styleTab(modeTaskTab, selectedMode == ModelCatalog.MODE_TASK)
+    }
+
+    private fun renderModelChip() {
+        val bucket = modelCatalog.forMode(selectedMode)
+        val m = selectedModel.ifEmpty { bucket.currentModel }
+        val showThinking = bucket.hasThinkingMenu || bucket.thinkingLevels.isNotEmpty()
+        val t = if (showThinking) selectedThinking.ifEmpty { bucket.currentThinking } else ""
+        val alreadyIncludesThinking = t.isNotEmpty() && m.endsWith(" $t", ignoreCase = true)
+        val label = when {
+            m.isNotEmpty() && t.isNotEmpty() && !alreadyIncludesThinking -> "$m · $t"
+            m.isNotEmpty() -> m
+            else -> "模型"
+        }
+        modelChipText.text = label
+    }
+
+    private fun isNightMode(): Boolean =
+        (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+
+    private fun makeOptionPillBg(selected: Boolean): GradientDrawable {
+        val d = resources.displayMetrics.density
+        val night = isNightMode()
+        return GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = 14f * d
+            if (selected) {
+                setColor(if (night) 0xFF1F3660.toInt() else 0xFFE6F0FF.toInt())
+                setStroke((1.2f * d).toInt().coerceAtLeast(1), if (night) 0xFF6BA0FF.toInt() else 0xFF3B82F6.toInt())
+            } else {
+                setColor(if (night) 0xFF212638.toInt() else 0xFFF3F6FC.toInt())
+                setStroke((1f * d).toInt().coerceAtLeast(1), if (night) 0x22A4B6FF else 0x1A5470D6)
+            }
+        }
+    }
+
+    private fun renderModelMenuContents() {
+        val d = resources.displayMetrics.density
+        val textColor = ContextCompat.getColor(this, R.color.quick_overlay_text)
+        val hintColor = ContextCompat.getColor(this, R.color.quick_bar_hint)
+        val accentText = ContextCompat.getColor(this, R.color.quick_bar_icon_tint)
+
+        modelList.removeAllViews()
+        val bucket = modelCatalog.forMode(selectedMode)
+        val models = bucket.models
+        if (models.isEmpty()) {
+            val loadingTv = TextView(this).apply {
+                text = "正在同步账号模型列表…"
+                textSize = 12.5f
+                setTextColor(hintColor)
+                setPadding((4 * d).toInt(), (8 * d).toInt(), (4 * d).toInt(), (8 * d).toInt())
+            }
+            modelList.addView(loadingTv)
+        } else {
+            val activeModel = selectedModel.ifEmpty { bucket.currentModel }
+            val gap = (7 * d).toInt()
+            var row: LinearLayout? = null
+            models.forEachIndexed { idx, opt ->
+                if (idx % 2 == 0) {
+                    row = LinearLayout(this).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        layoutParams = LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.MATCH_PARENT,
+                            LinearLayout.LayoutParams.WRAP_CONTENT,
+                        ).apply {
+                            if (idx > 0) topMargin = gap
+                        }
+                    }
+                    modelList.addView(row)
+                }
+                val isLocked = opt.locked
+                val isSelected = !isLocked && activeModel.isNotEmpty() && activeModel.equals(opt.name, ignoreCase = true)
+                val card = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    background = makeOptionPillBg(isSelected)
+                    alpha = if (isLocked) 0.52f else 1f
+                    isClickable = true
+                    isFocusable = true
+                    setPadding((11 * d).toInt(), (8 * d).toInt(), (11 * d).toInt(), (8 * d).toInt())
+                    layoutParams = LinearLayout.LayoutParams(
+                        0,
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        1f,
+                    ).apply {
+                        if (idx % 2 == 1) marginStart = gap
+                    }
+                    setOnClickListener {
+                        if (isLocked) {
+                            Toast.makeText(
+                                this@QuickAskOverlayActivity,
+                                "${opt.name} 当前账号未解锁",
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                            return@setOnClickListener
+                        }
+                        selectedModel = opt.name
+                        userModifiedModelOrThinking = true
+                        renderModelChip()
+                        renderModelMenuContents()
+                        val targetThink = if (bucket.hasThinkingMenu || bucket.thinkingLevels.isNotEmpty()) selectedThinking else ""
+                        WebViewPrewarmer.requestModelSwitch(applicationContext, selectedMode, selectedModel, targetThink)
+                        if (bucket.thinkingLevels.isEmpty()) {
+                            modelMenu.removeCallbacks(autoHideModelMenuRunnable)
+                            modelMenu.postDelayed(autoHideModelMenuRunnable, 130L)
+                        }
+                    }
+                }
+                val titleRow = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                    )
+                }
+                val nameTv = TextView(this).apply {
+                    text = opt.name
+                    textSize = 13.5f
+                    setTextColor(
+                        when {
+                            isLocked -> hintColor
+                            isSelected -> accentText
+                            else -> textColor
+                        },
+                    )
+                    typeface = if (isSelected) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                }
+                titleRow.addView(nameTv)
+                if (isLocked) {
+                    val lockBadge = TextView(this).apply {
+                        text = "🔒"
+                        textSize = 11f
+                        contentDescription = "已锁定"
+                        layoutParams = LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.WRAP_CONTENT,
+                            LinearLayout.LayoutParams.WRAP_CONTENT,
+                        ).apply {
+                            marginStart = (4 * d).toInt()
+                        }
+                    }
+                    titleRow.addView(lockBadge)
+                }
+                card.addView(titleRow)
+                if (opt.subtitle.isNotEmpty()) {
+                    val subTv = TextView(this).apply {
+                        text = opt.subtitle
+                        textSize = 11f
+                        setTextColor(hintColor)
+                        maxLines = 1
+                        ellipsize = TextUtils.TruncateAt.END
+                        layoutParams = LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.WRAP_CONTENT,
+                            LinearLayout.LayoutParams.WRAP_CONTENT,
+                        ).apply {
+                            topMargin = (1 * d).toInt()
+                        }
+                    }
+                    card.addView(subTv)
+                }
+                row?.addView(card)
+            }
+            // Balance odd count with an invisible spacer so the last card keeps half-width cleanly.
+            if (models.size % 2 == 1) {
+                val spacer = View(this).apply {
+                    layoutParams = LinearLayout.LayoutParams(0, 0, 1f).apply { marginStart = gap }
+                }
+                row?.addView(spacer)
+            }
+        }
+
+        val levels = bucket.thinkingLevels
+        if (levels.isEmpty()) {
+            thinkingSection.visibility = View.GONE
+        } else {
+            thinkingSection.visibility = View.VISIBLE
+            thinkingRow.removeAllViews()
+            val activeThinking = selectedThinking.ifEmpty { bucket.currentThinking }
+            val gap = (7 * d).toInt()
+            levels.forEachIndexed { idx, opt ->
+                val isSelected = activeThinking.isNotEmpty() && activeThinking.equals(opt.name, ignoreCase = true)
+                val seg = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    gravity = Gravity.CENTER
+                    background = makeOptionPillBg(isSelected)
+                    isClickable = true
+                    isFocusable = true
+                    setPadding((6 * d).toInt(), (7 * d).toInt(), (6 * d).toInt(), (7 * d).toInt())
+                    layoutParams = LinearLayout.LayoutParams(
+                        0,
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        1f,
+                    ).apply {
+                        if (idx > 0) marginStart = gap
+                    }
+                    setOnClickListener {
+                        selectedThinking = opt.name
+                        userModifiedModelOrThinking = true
+                        renderModelChip()
+                        renderModelMenuContents()
+                        WebViewPrewarmer.requestModelSwitch(applicationContext, selectedMode, selectedModel, selectedThinking)
+                        modelMenu.removeCallbacks(autoHideModelMenuRunnable)
+                        modelMenu.postDelayed(autoHideModelMenuRunnable, 140L)
+                    }
+                }
+                val lvTv = TextView(this).apply {
+                    text = opt.name
+                    textSize = 13f
+                    gravity = Gravity.CENTER_HORIZONTAL
+                    setTextColor(if (isSelected) accentText else textColor)
+                    typeface = if (isSelected) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                    )
+                }
+                seg.addView(lvTv)
+                if (opt.subtitle.isNotEmpty()) {
+                    val subTv = TextView(this).apply {
+                        text = opt.subtitle
+                        textSize = 10f
+                        setTextColor(hintColor)
+                        maxLines = 1
+                        ellipsize = TextUtils.TruncateAt.END
+                        layoutParams = LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.WRAP_CONTENT,
+                            LinearLayout.LayoutParams.WRAP_CONTENT,
+                        ).apply {
+                            topMargin = (1 * d).toInt()
+                        }
+                    }
+                    seg.addView(subTv)
+                }
+                thinkingRow.addView(seg)
+            }
         }
     }
 
@@ -260,6 +838,7 @@ class QuickAskOverlayActivity : Activity() {
             return
         }
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            pendingCameraPermForVideo = false
             waitingForSystemPicker = true
             ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.CAMERA), REQ_CAMERA_PERM)
             return
@@ -283,6 +862,43 @@ class QuickAskOverlayActivity : Activity() {
             pendingCameraFile = null
             pendingCameraUri = null
             Toast.makeText(this, "无法打开相机", Toast.LENGTH_SHORT).show()
+            focusKeyboard()
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun launchVideoCapture() {
+        hideKeyboard()
+        if (attachments.size >= MAX_ATTACHMENTS) {
+            Toast.makeText(this, "最多同时添加 $MAX_ATTACHMENTS 个附件", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            pendingCameraPermForVideo = true
+            waitingForSystemPicker = true
+            ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.CAMERA), REQ_CAMERA_PERM)
+            return
+        }
+        try {
+            val dir = CacheCleaner.sharedFilesDir(this)
+            val videoFile = File(dir, "camera_video_${System.currentTimeMillis()}.mp4")
+            val videoUri = FileProvider.getUriForFile(this, "$packageName.fileprovider", videoFile)
+            pendingVideoFile = videoFile
+            pendingVideoUri = videoUri
+            val cam = Intent(MediaStore.ACTION_VIDEO_CAPTURE).apply {
+                putExtra(MediaStore.EXTRA_OUTPUT, videoUri)
+                putExtra(MediaStore.EXTRA_VIDEO_QUALITY, 1)
+                clipData = ClipData.newRawUri("camera_video", videoUri)
+                addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            waitingForSystemPicker = true
+            startActivityForResult(cam, REQ_CAPTURE_VIDEO)
+        } catch (_: Throwable) {
+            waitingForSystemPicker = false
+            runCatching { pendingVideoFile?.delete() }
+            pendingVideoFile = null
+            pendingVideoUri = null
+            Toast.makeText(this, "无法打开录像", Toast.LENGTH_SHORT).show()
             focusKeyboard()
         }
     }
@@ -341,9 +957,12 @@ class QuickAskOverlayActivity : Activity() {
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == REQ_CAMERA_PERM) {
+            val wantVideo = pendingCameraPermForVideo
+            pendingCameraPermForVideo = false
             if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
-                launchCameraCapture()
+                if (wantVideo) launchVideoCapture() else launchCameraCapture()
             } else {
+                waitingForSystemPicker = false
                 Toast.makeText(this, "未授予相机权限", Toast.LENGTH_SHORT).show()
                 focusKeyboard()
             }
@@ -390,6 +1009,35 @@ class QuickAskOverlayActivity : Activity() {
                 }
                 focusKeyboard()
             }
+            REQ_CAPTURE_VIDEO -> {
+                val vidUri = pendingVideoUri
+                val vidFile = pendingVideoFile
+                pendingVideoUri = null
+                pendingVideoFile = null
+                if (resultCode == RESULT_OK) {
+                    val hasFile = vidUri != null && vidFile != null && vidFile.exists() && vidFile.length() > 0L
+                    val resolvedUri: Uri? = if (hasFile) {
+                        vidUri
+                    } else {
+                        runCatching { vidFile?.delete() }
+                        data?.data
+                    }
+                    if (resolvedUri != null && attachments.size < MAX_ATTACHMENTS) {
+                        videoShotSeq++
+                        val label = if (videoShotSeq == 1) "拍摄视频.mp4" else "拍摄视频_$videoShotSeq.mp4"
+                        val mime = if (hasFile) "video/mp4" else (contentResolver.getType(resolvedUri) ?: "video/mp4")
+                        val item = AttachedItem(resolvedUri, mime, label)
+                        attachments.add(item)
+                        startBackgroundPreupload(item)
+                        renderAttachmentState()
+                        renderSendState()
+                        loadThumbnailAsync(item)
+                    }
+                } else {
+                    runCatching { vidFile?.delete() }
+                }
+                focusKeyboard()
+            }
         }
     }
 
@@ -399,6 +1047,9 @@ class QuickAskOverlayActivity : Activity() {
         return lower.endsWith(".jpg") || lower.endsWith(".jpeg") || lower.endsWith(".png") ||
             lower.endsWith(".webp") || lower.endsWith(".heic") || lower.endsWith(".gif")
     }
+
+    private fun isVideoItem(item: AttachedItem): Boolean =
+        VideoCompressor.isCandidateVideo(item.mime, item.name)
 
     private fun addAttachments(uris: List<Uri>) {
         val newlyAdded = mutableListOf<AttachedItem>()
@@ -422,7 +1073,7 @@ class QuickAskOverlayActivity : Activity() {
             renderAttachmentState()
             renderSendState()
             for (item in newlyAdded) {
-                if (isImageItem(item)) loadThumbnailAsync(item)
+                if (isImageItem(item) || isVideoItem(item)) loadThumbnailAsync(item)
             }
         }
     }
@@ -432,14 +1083,12 @@ class QuickAskOverlayActivity : Activity() {
             WebViewPrewarmer.cancelPreupload(item.preuploadKey)
             item.preuploadKey = -1L
         }
-        // Skip background pre-upload for videos (they may need multi-second hardware 1080p transcoding
-        // and stream directly via native FileChooser when >20MB; never block fast photo pre-uploads!).
-        if (VideoCompressor.isCandidateVideo(item.mime, item.name)) return
         item.preuploadKey = WebViewPrewarmer.enqueuePreupload(
             context = applicationContext,
             uri = item.uri,
             mime = item.mime,
             displayName = item.name,
+            mode = selectedMode,
         )
     }
 
@@ -451,13 +1100,51 @@ class QuickAskOverlayActivity : Activity() {
         }
     }
 
-    /** Decodes a memory-safe ~180px EXIF-oriented thumbnail on a bounded worker pool; UI state updated strictly on main thread. */
+    /** Decodes a memory-safe ~180px EXIF-oriented image or video frame thumbnail on a bounded worker pool. */
     private fun loadThumbnailAsync(item: AttachedItem) {
         val reqUri = item.uri
+        val isVideo = isVideoItem(item)
+        val appCtx = applicationContext
         try {
             thumbExecutor.execute {
                 val bmp = try {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    if (isVideo) {
+                        val retriever = MediaMetadataRetriever()
+                        try {
+                            retriever.setDataSource(appCtx, reqUri)
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                                retriever.getScaledFrameAtTime(
+                                    -1L,
+                                    MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                                    THUMB_DECODE_PX * 2,
+                                    THUMB_DECODE_PX * 2,
+                                )
+                            } else {
+                                val raw = retriever.getFrameAtTime(-1L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                                if (raw != null) {
+                                    val maxDim = THUMB_DECODE_PX * 2
+                                    val longest = maxOf(raw.width, raw.height)
+                                    if (longest > maxDim && longest > 0) {
+                                        val scale = maxDim.toFloat() / longest.toFloat()
+                                        val scaled = Bitmap.createScaledBitmap(
+                                            raw,
+                                            (raw.width * scale).toInt().coerceAtLeast(1),
+                                            (raw.height * scale).toInt().coerceAtLeast(1),
+                                            true,
+                                        )
+                                        if (scaled !== raw) raw.recycle()
+                                        scaled
+                                    } else {
+                                        raw
+                                    }
+                                } else {
+                                    null
+                                }
+                            }
+                        } finally {
+                            runCatching { retriever.release() }
+                        }
+                    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                         val src = ImageDecoder.createSource(contentResolver, reqUri)
                         ImageDecoder.decodeBitmap(src) { decoder, info, _ ->
                             val w = info.size.width.coerceAtLeast(1)
@@ -645,6 +1332,103 @@ class QuickAskOverlayActivity : Activity() {
                 card.addView(iv)
                 card.addView(removeBadge)
                 attachList.addView(card)
+            } else if (isVideoItem(item)) {
+                val card = FrameLayout(this).apply {
+                    setBackgroundResource(R.drawable.bg_quick_overlay_card)
+                    elevation = 6f * d
+                    layoutParams = LinearLayout.LayoutParams(thumbSize, thumbSize).apply {
+                        if (index > 0) marginStart = (8 * d).toInt()
+                    }
+                    outlineProvider = object : ViewOutlineProvider() {
+                        override fun getOutline(view: View, outline: Outline) {
+                            outline.setRoundRect(0, 0, view.width, view.height, thumbRadius)
+                        }
+                    }
+                    clipToOutline = true
+                }
+                val iv = ImageView(this).apply {
+                    layoutParams = FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.MATCH_PARENT,
+                        FrameLayout.LayoutParams.MATCH_PARENT,
+                    )
+                    val existingThumb = item.thumb
+                    if (existingThumb != null && !existingThumb.isRecycled) {
+                        scaleType = ImageView.ScaleType.CENTER_CROP
+                        setImageBitmap(existingThumb)
+                    } else {
+                        val pad = (16 * d).toInt()
+                        setPadding(pad, pad, pad, pad)
+                        scaleType = ImageView.ScaleType.FIT_CENTER
+                        setImageResource(R.drawable.ic_opt_video)
+                    }
+                    setOnClickListener {
+                        hideKeyboard()
+                        activeEditorDialog?.dismiss()
+                        activeVideoPreviewHandle = null
+                        lateinit var openedHandle: QuickVideoPreviewDialog.PreviewHandle
+                        openedHandle = QuickVideoPreviewDialog.show(
+                            activity = this@QuickAskOverlayActivity,
+                            videoUri = item.uri,
+                            onDeleted = {
+                                if (activeEditorDialog === openedHandle.dialog) activeEditorDialog = null
+                                if (activeVideoPreviewHandle === openedHandle) activeVideoPreviewHandle = null
+                                removeAttachment(item)
+                                if (!isFinishing && !isDestroyed && !submittedToMain) focusKeyboard()
+                            },
+                            onDismissed = {
+                                if (activeEditorDialog === openedHandle.dialog) activeEditorDialog = null
+                                if (activeVideoPreviewHandle === openedHandle) activeVideoPreviewHandle = null
+                                if (!isFinishing && !isDestroyed && !submittedToMain) focusKeyboard()
+                            },
+                        )
+                        activeEditorDialog = openedHandle.dialog
+                        activeVideoPreviewHandle = openedHandle
+                    }
+                }
+                thumbViews[item] = iv
+
+                val playBg = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(0xA610141E.toInt())
+                }
+                val playBadge = TextView(this).apply {
+                    text = "▶"
+                    textSize = 9.5f
+                    setTextColor(Color.WHITE)
+                    gravity = Gravity.CENTER
+                    background = playBg
+                    setPadding((1 * d).toInt(), 0, 0, 0)
+                    layoutParams = FrameLayout.LayoutParams((20 * d).toInt(), (20 * d).toInt()).apply {
+                        gravity = Gravity.BOTTOM or Gravity.START
+                        bottomMargin = (4 * d).toInt()
+                        marginStart = (4 * d).toInt()
+                    }
+                }
+
+                val badgeBg = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(0xB810141E.toInt())
+                }
+                val removeBadge = TextView(this).apply {
+                    text = "×"
+                    textSize = 12.5f
+                    setTextColor(Color.WHITE)
+                    gravity = Gravity.CENTER
+                    background = badgeBg
+                    layoutParams = FrameLayout.LayoutParams((19 * d).toInt(), (19 * d).toInt()).apply {
+                        gravity = Gravity.TOP or Gravity.END
+                        topMargin = (4 * d).toInt()
+                        marginEnd = (4 * d).toInt()
+                    }
+                    setOnClickListener {
+                        removeAttachment(item)
+                    }
+                }
+
+                card.addView(iv)
+                card.addView(playBadge)
+                card.addView(removeBadge)
+                attachList.addView(card)
             } else {
                 val chip = LinearLayout(this).apply {
                     orientation = LinearLayout.HORIZONTAL
@@ -705,13 +1489,24 @@ class QuickAskOverlayActivity : Activity() {
                 setBackgroundResource(R.drawable.bg_quick_overlay_card)
                 elevation = 6f * d
                 isClickable = true
-                contentDescription = "再拍一张"
+                isLongClickable = true
+                contentDescription = "再拍一张，长按拍视频"
                 layoutParams = LinearLayout.LayoutParams(thumbSize, thumbSize).apply {
                     marginStart = (8 * d).toInt()
                 }
                 setOnClickListener {
                     setAttachMenuVisible(false)
+                    initialPrewarmFired = true
+                    WebViewPrewarmer.keepAlive(applicationContext)
                     launchCameraCapture()
+                }
+                setOnLongClickListener {
+                    it.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                    setAttachMenuVisible(false)
+                    initialPrewarmFired = true
+                    WebViewPrewarmer.keepAlive(applicationContext)
+                    launchVideoCapture()
+                    true
                 }
             }
             val camIcon = ImageView(this).apply {
@@ -747,7 +1542,11 @@ class QuickAskOverlayActivity : Activity() {
         } else {
             mcpBtn.setBackgroundResource(R.drawable.bg_quick_bar_mcp)
             mcpIcon.setImageResource(R.drawable.ic_laptop_mcp)
-            input.setHint(R.string.quick_bar_pill_placeholder)
+            if (modelCatalog.hasTaskMode && selectedMode == ModelCatalog.MODE_TASK) {
+                input.hint = "描述任务…"
+            } else {
+                input.setHint(R.string.quick_bar_pill_placeholder)
+            }
         }
     }
 
@@ -795,6 +1594,7 @@ class QuickAskOverlayActivity : Activity() {
         val preuploadedKeys = WebViewPrewarmer.reconcileForSubmit(
             applicationContext,
             attachments.map { it.preuploadKey },
+            selectedMode,
         )
         val remaining = attachments.filter { it.preuploadKey !in preuploadedKeys }
         hideKeyboard()
@@ -807,6 +1607,15 @@ class QuickAskOverlayActivity : Activity() {
             putExtra(LocalNotifier.EXTRA_MOUNT_MCP, mountMcp)
             putExtra(LocalNotifier.EXTRA_AUTO_FOCUS, text.isEmpty() && !hasFiles)
             putExtra(LocalNotifier.EXTRA_AUTO_SEND, text.isNotEmpty())
+            if (userModifiedMode || userModifiedModelOrThinking ||
+                selectedMode != ModelCatalog.MODE_CHAT || WebViewPrewarmer.hasPrewarmedSwitchState()
+            ) {
+                val bucket = modelCatalog.forMode(selectedMode)
+                val targetThink = if (bucket.hasThinkingMenu || bucket.thinkingLevels.isNotEmpty()) selectedThinking else ""
+                putExtra(LocalNotifier.EXTRA_TARGET_MODE, selectedMode)
+                putExtra(LocalNotifier.EXTRA_TARGET_MODEL, selectedModel)
+                putExtra(LocalNotifier.EXTRA_TARGET_THINKING, targetThink)
+            }
             if (preuploadedKeys.isNotEmpty()) {
                 putExtra(LocalNotifier.EXTRA_PREUPLOADED_COUNT, preuploadedKeys.size)
                 putParcelableArrayListExtra(
@@ -823,7 +1632,23 @@ class QuickAskOverlayActivity : Activity() {
                     }
                 }
             }
-            if (remaining.isNotEmpty()) {
+            if (preuploadedKeys.isNotEmpty() && attachments.isNotEmpty()) {
+                // Always grant ALL attachment URIs via clipData + FLAG_GRANT_READ_URI_PERMISSION so MainActivity
+                // retains valid read permissions for partial/full fallback even after this overlay finishes.
+                val clip = ClipData.newRawUri("all_attachments", attachments[0].uri)
+                for (i in 1 until attachments.size) {
+                    clip.addItem(ClipData.Item(attachments[i].uri))
+                }
+                clipData = clip
+                putExtra(LocalNotifier.EXTRA_FALLBACK_CLIP_ONLY, true)
+                if (remaining.isNotEmpty()) {
+                    putParcelableArrayListExtra(
+                        LocalNotifier.EXTRA_REMAINING_ATTACH_URIS,
+                        ArrayList(remaining.map { it.uri }),
+                    )
+                }
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            } else if (remaining.isNotEmpty()) {
                 val first = remaining[0]
                 val clip = ClipData.newRawUri("attachments", first.uri)
                 for (i in 1 until remaining.size) {
@@ -857,7 +1682,8 @@ class QuickAskOverlayActivity : Activity() {
     }
 
     override fun onDestroy() {
-        if (!submittedToMain && !MainActivity.isCurrentlyForeground()) {
+        if (::modelMenu.isInitialized) modelMenu.removeCallbacks(autoHideModelMenuRunnable)
+        if (!submittedToMain && !isChangingConfigurations && !waitingForSystemPicker && !MainActivity.isCurrentlyForeground()) {
             // Unconditionally schedule idle stop & release prewarmed WebView so Back/Home cancel leaves 0 drain.
             WebViewPrewarmer.cancelAllPreuploads()
             WebViewPrewarmer.scheduleReleaseAfterCancel()
@@ -865,6 +1691,7 @@ class QuickAskOverlayActivity : Activity() {
         }
         runCatching { activeEditorDialog?.dismiss() }
         activeEditorDialog = null
+        activeVideoPreviewHandle = null
         thumbExecutor.shutdownNow()
         thumbViews.clear()
         if (::attachList.isInitialized) attachList.removeAllViews()
@@ -874,11 +1701,18 @@ class QuickAskOverlayActivity : Activity() {
             if (b != null && !b.isRecycled) b.recycle()
         }
         attachments.clear()
-        pendingCameraFile?.let { f ->
-            if (f.exists() && f.length() == 0L) runCatching { f.delete() }
+        if (!isChangingConfigurations && !waitingForSystemPicker) {
+            pendingCameraFile?.let { f ->
+                if (f.exists() && f.length() == 0L) runCatching { f.delete() }
+            }
+            pendingVideoFile?.let { f ->
+                if (f.exists() && f.length() == 0L) runCatching { f.delete() }
+            }
         }
         pendingCameraFile = null
         pendingCameraUri = null
+        pendingVideoFile = null
+        pendingVideoUri = null
         super.onDestroy()
     }
 
@@ -886,7 +1720,28 @@ class QuickAskOverlayActivity : Activity() {
         const val REQ_PICK_ATTACHMENT = 2301
         const val REQ_CAPTURE_CAMERA = 2302
         const val REQ_CAMERA_PERM = 2303
+        const val REQ_CAPTURE_VIDEO = 2304
         const val MAX_ATTACHMENTS = 10
         const val THUMB_DECODE_PX = 180
+
+        const val STATE_MOUNT_MCP = "state_mount_mcp"
+        const val STATE_SELECTED_MODE = "state_selected_mode"
+        const val STATE_SELECTED_MODEL = "state_selected_model"
+        const val STATE_SELECTED_THINKING = "state_selected_thinking"
+        const val STATE_USER_MOD_MODE = "state_user_mod_mode"
+        const val STATE_USER_MOD_MODEL = "state_user_mod_model"
+        const val STATE_WAITING_PICKER = "state_waiting_picker"
+        const val STATE_INITIAL_PREWARM = "state_initial_prewarm"
+        const val STATE_CAMERA_SEQ = "state_camera_seq"
+        const val STATE_VIDEO_SEQ = "state_video_seq"
+        const val STATE_PERM_FOR_VIDEO = "state_perm_for_video"
+        const val STATE_PENDING_CAM_URI = "state_pending_cam_uri"
+        const val STATE_PENDING_CAM_FILE = "state_pending_cam_file"
+        const val STATE_PENDING_VID_URI = "state_pending_vid_uri"
+        const val STATE_PENDING_VID_FILE = "state_pending_vid_file"
+        const val STATE_ATTACH_URIS = "state_attach_uris"
+        const val STATE_ATTACH_MIMES = "state_attach_mimes"
+        const val STATE_ATTACH_NAMES = "state_attach_names"
+        const val STATE_ATTACH_KEYS = "state_attach_keys"
     }
 }

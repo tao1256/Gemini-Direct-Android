@@ -85,8 +85,50 @@ internal object EmbeddedProxyConfig {
 
     fun hasConfig(context: Context): Boolean {
         val f = templateFile(context)
-        return f.isFile && f.length() > 64L
+        if (f.isFile && f.length() > 64L) return true
+        return migrateLegacyConfigIfNeeded(context)
     }
+
+    /**
+     * One-time silent migration for v5.4-v5.8 (including private preloaded builds) that stored
+     * `runtime_template.yaml` under `filesDir/embedded_proxy/` before v6.0 moved it to `noBackupFilesDir`.
+     */
+    @Synchronized
+    private fun migrateLegacyConfigIfNeeded(context: Context): Boolean {
+        val appCtx = context.applicationContext
+        val dst = templateFile(appCtx)
+        if (dst.isFile && dst.length() > 64L) return true
+        val legacyDir = File(appCtx.filesDir, DIR_NAME)
+        val legacyTpl = File(legacyDir, TEMPLATE_FILE)
+        if (!legacyTpl.isFile) return false
+        val len = legacyTpl.length()
+        if (len <= 64L || len > MAX_IMPORT_BYTES) return false
+        return try {
+            val content = legacyTpl.readText(Charsets.UTF_8)
+            writePrivateAtomic(dst, content)
+            if (!(dst.isFile && dst.length() > 64L)) {
+                Log.w(TAG, "EmbeddedProxyConfig: migrated template verification failed; preserving legacy file")
+                return false
+            }
+            runCatching { legacyTpl.delete() }
+            runCatching { File(legacyDir, ACTIVE_FILE).delete() }
+            if (appCtx.getEmbeddedProxyNodeCount() <= 0) {
+                val nodeCount = countProxyNodesInTemplate(content)
+                if (nodeCount > 0) {
+                    val src = appCtx.getEmbeddedProxySourceName().ifEmpty { "内置优选配置" }
+                    appCtx.setEmbeddedProxyMeta(nodeCount, src)
+                }
+            }
+            Log.i(TAG, "EmbeddedProxyConfig: migrated legacy template from filesDir to noBackupFilesDir")
+            true
+        } catch (t: Throwable) {
+            Log.w(TAG, "EmbeddedProxyConfig: legacy migration failed", t)
+            false
+        }
+    }
+
+    private fun countProxyNodesInTemplate(yaml: String): Int =
+        parseProxiesSection(yaml.replace("\r\n", "\n").replace("\r", "\n").split('\n')).size
 
     /**
      * One-time auto-provisioning for private preloaded builds that bundle `assets/preloaded_proxy.yaml`.

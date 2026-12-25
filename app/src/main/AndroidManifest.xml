@@ -236,6 +236,7 @@
              noHistory is intentionally omitted so ACTION_OPEN_DOCUMENT file picking returns to onActivityResult. -->
         <activity
             android:name=".QuickAskOverlayActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation"
             android:excludeFromRecents="true"
             android:exported="false"
             android:launchMode="singleInstance"

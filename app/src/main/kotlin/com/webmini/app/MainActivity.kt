@@ -19,6 +19,7 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -110,6 +111,9 @@ class MainActivity : Activity() {
     private var pendingQuickAskAttachReady = false
     private var pendingQuickAskAttachLoading = false
     private var pendingQuickAskPreuploadedCount = 0
+    private var pendingQuickAskMode: String? = null
+    private var pendingQuickAskModel: String? = null
+    private var pendingQuickAskThinking: String? = null
     private var pendingQuickAskFallbackAttachUris: List<android.net.Uri> = emptyList()
     private var pendingAutoClashUrl: String? = null
     private var postClashPollToken = 0
@@ -191,7 +195,14 @@ class MainActivity : Activity() {
         registerPowerSaveReceiver()
 
         val container = findViewById<FrameLayout>(R.id.webview_container)
-        val adoptedHandle = if (savedInstanceState == null) WebViewPrewarmer.takeFor(this) else null
+        val isQuickAskLaunch = intent?.action == LocalNotifier.ACTION_QUICK_ASK &&
+            (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0 &&
+            intent.getStringExtra(LocalNotifier.EXTRA_INTERNAL_TOKEN) == getOrCreateInternalIntentToken()
+        val adoptedHandle = if (savedInstanceState == null) {
+            WebViewPrewarmer.takeFor(this, forQuickAsk = isQuickAskLaunch)
+        } else {
+            null
+        }
         if (adoptedHandle != null) {
             adoptedContextWrapper = adoptedHandle.contextWrapper
             adoptedBridge = adoptedHandle.bridge
@@ -632,8 +643,7 @@ class MainActivity : Activity() {
      * blank-black screen caused by interrupted chunk loads or SPA unmount crashes).
      */
     private fun checkAppRootHealthy(view: WebView, onResult: (Boolean) -> Unit) {
-        val url = view.url ?: ""
-        if (!url.startsWith("https://${SiteConfig.HOME_HOST}")) {
+        if (!isHomeOriginUrl(view.url)) {
             onResult(true)
             return
         }
@@ -659,7 +669,7 @@ class MainActivity : Activity() {
                 } else if (!domHealthReloadScheduled && !isFinishing && !isDestroyed && isForeground && view === webViewOrNull) {
                     domHealthReloadScheduled = true
                     val target = fallbackUrl ?: view.url
-                        ?.takeIf { it.startsWith("https://${SiteConfig.HOME_HOST}") }
+                        ?.takeIf { isHomeOriginUrl(it) }
                         ?: SiteConfig.HOME_URL
                     Log.w(TAG, "Self-healing empty #app-root by reloading $target")
                     ensureProxyReadyThen(fallbackUrlForAutoClash = target) {
@@ -716,17 +726,27 @@ class MainActivity : Activity() {
         val autoSend = target.getBooleanExtra(LocalNotifier.EXTRA_AUTO_SEND, false) && reply.isNotEmpty()
         val widgetAction = target.getStringExtra(LocalNotifier.EXTRA_WIDGET_ACTION)
             ?.takeIf { it == LocalNotifier.WIDGET_ACTION_ATTACH || it == LocalNotifier.WIDGET_ACTION_VOICE }
+        val targetMode = ModelCatalogStore.sanitizeMode(target.getStringExtra(LocalNotifier.EXTRA_TARGET_MODE))
+        val targetModel = ModelCatalogStore.sanitizeName(target.getStringExtra(LocalNotifier.EXTRA_TARGET_MODEL))
+        val targetThinking = ModelCatalogStore.sanitizeName(target.getStringExtra(LocalNotifier.EXTRA_TARGET_THINKING))
         var preuploadedCount = target.getIntExtra(LocalNotifier.EXTRA_PREUPLOADED_COUNT, 0).coerceAtLeast(0)
+        val fallbackClipOnly = target.getBooleanExtra(LocalNotifier.EXTRA_FALLBACK_CLIP_ONLY, false)
+        val remainingAttachUris = target.getParcelableArrayListExtra<android.net.Uri>(LocalNotifier.EXTRA_REMAINING_ATTACH_URIS)
+            ?.toList().orEmpty()
         val fallbackAllUris = target.getParcelableArrayListExtra<android.net.Uri>(LocalNotifier.EXTRA_FALLBACK_ALL_ATTACH_URIS)
             ?.toList().orEmpty()
         val attachUris = mutableListOf<android.net.Uri>()
-        val clip = target.clipData
-        if (clip != null && clip.itemCount > 0) {
-            for (i in 0 until clip.itemCount) {
-                clip.getItemAt(i)?.uri?.let { attachUris.add(it) }
-            }
+        if (fallbackClipOnly) {
+            attachUris.addAll(remainingAttachUris)
         } else {
-            target.data?.let { attachUris.add(it) }
+            val clip = target.clipData
+            if (clip != null && clip.itemCount > 0) {
+                for (i in 0 until clip.itemCount) {
+                    clip.getItemAt(i)?.uri?.let { attachUris.add(it) }
+                }
+            } else {
+                target.data?.let { attachUris.add(it) }
+            }
         }
         if (preuploadedCount > 0 && !prewarmPageUsable) {
             // Prewarmed page was reloaded / discarded / proxy-drifted before handoff: fall back to full attachment list!
@@ -746,14 +766,19 @@ class MainActivity : Activity() {
         target.removeExtra(LocalNotifier.EXTRA_AUTO_SEND)
         target.removeExtra(LocalNotifier.EXTRA_WIDGET_ACTION)
         target.removeExtra(LocalNotifier.EXTRA_PREUPLOADED_COUNT)
+        target.removeExtra(LocalNotifier.EXTRA_FALLBACK_CLIP_ONLY)
+        target.removeExtra(LocalNotifier.EXTRA_REMAINING_ATTACH_URIS)
         target.removeExtra(LocalNotifier.EXTRA_FALLBACK_ALL_ATTACH_URIS)
+        target.removeExtra(LocalNotifier.EXTRA_TARGET_MODE)
+        target.removeExtra(LocalNotifier.EXTRA_TARGET_MODEL)
+        target.removeExtra(LocalNotifier.EXTRA_TARGET_THINKING)
 
         // Persist consumed submitId (survives process death / Recents replay) + short-window content dedup.
         if (submitId.isNotEmpty()) {
             setLastConsumedQuickAskId(submitId)
         }
         val nowMs = SystemClock.elapsedRealtime()
-        val fp = "$reply|$mountMcp|$autoSend|${widgetAction.orEmpty()}|${attachUris.joinToString(",")}|$preuploadedCount"
+        val fp = "$reply|$mountMcp|$autoSend|${widgetAction.orEmpty()}|${attachUris.joinToString(",")}|$preuploadedCount|$targetMode|$targetModel|$targetThinking"
         if (fp == lastQuickAskFingerprint && nowMs - lastQuickAskConsumedAtMs < 3_000L) {
             Log.i(TAG, "Suppressed duplicate ACTION_QUICK_ASK within 3s window")
             return false
@@ -772,6 +797,9 @@ class MainActivity : Activity() {
             pendingQuickAskAttachReady = false
             pendingQuickAskAttachLoading = attachUris.isNotEmpty()
             pendingQuickAskPreuploadedCount = preuploadedCount
+            pendingQuickAskMode = targetMode.ifEmpty { null }
+            pendingQuickAskModel = targetModel.ifEmpty { null }
+            pendingQuickAskThinking = targetThinking.ifEmpty { null }
             pendingQuickAskFallbackAttachUris = if (preuploadedCount > 0) fallbackAllUris else emptyList()
             if (attachUris.isNotEmpty()) {
                 share.stageOverlayFiles(attachUris) { ok ->
@@ -799,11 +827,13 @@ class MainActivity : Activity() {
         val widgetAction = pendingQuickAskAction
         val hasAttach = pendingQuickAskAttachReady
         val preuploadedCount = pendingQuickAskPreuploadedCount
+        val targetMode = pendingQuickAskMode
+        val targetModel = pendingQuickAskModel
+        val targetThinking = pendingQuickAskThinking
         if (text == null && !mountMcp && !autoFocus && widgetAction == null && !hasAttach && preuploadedCount <= 0) return
         val view = webViewOrNull ?: return
         if (isFinishing || isDestroyed) return
-        val url = view.url ?: ""
-        if (!url.startsWith("https://${SiteConfig.HOME_HOST}")) return
+        if (!isHomeOriginUrl(view.url)) return
 
         pendingQuickAskText = null
         pendingQuickAskMountMcp = false
@@ -812,6 +842,9 @@ class MainActivity : Activity() {
         pendingQuickAskAction = null
         pendingQuickAskAttachReady = false
         pendingQuickAskPreuploadedCount = 0
+        pendingQuickAskMode = null
+        pendingQuickAskModel = null
+        pendingQuickAskThinking = null
         pendingQuickAskFallbackAttachUris = emptyList()
         share.markShareActive()
         // Ensure the latest custom MCP connector name is pushed to JS before any prefill/mount runs.
@@ -830,6 +863,9 @@ class MainActivity : Activity() {
         val jsMount = if (mountMcp) "true" else "false"
         val jsFocus = if (autoFocus) "true" else "false"
         val jsSend = if (autoSend) "true" else "false"
+        val jsTargetModel = JSONObject.quote(targetModel ?: "")
+        val jsTargetThinking = JSONObject.quote(targetThinking ?: "")
+        val jsTargetMode = JSONObject.quote(targetMode ?: "")
 
         if (hasAttach) {
             share.pumpOverlayFilesToWebView { pumped ->
@@ -837,7 +873,7 @@ class MainActivity : Activity() {
                 val targetView = webViewOrNull ?: return@pumpOverlayFilesToWebView
                 val jsHasPumped = if (pumped) "true" else "false"
                 targetView.evaluateJavascript(
-                    "try{window.__geminiPrefillPrompt&&window.__geminiPrefillPrompt($jsText,$jsMount,$jsFocus,$jsSend,true,$jsHasPumped,$preuploadedCount)}catch(e){}",
+                    "try{window.__geminiPrefillPrompt&&window.__geminiPrefillPrompt($jsText,$jsMount,$jsFocus,$jsSend,true,$jsHasPumped,$preuploadedCount,$jsTargetModel,$jsTargetThinking,$jsTargetMode)}catch(e){}",
                     null,
                 )
             }
@@ -845,7 +881,7 @@ class MainActivity : Activity() {
         }
 
         view.evaluateJavascript(
-            "try{window.__geminiPrefillPrompt&&window.__geminiPrefillPrompt($jsText,$jsMount,$jsFocus,$jsSend,false,false,$preuploadedCount)}catch(e){}",
+            "try{window.__geminiPrefillPrompt&&window.__geminiPrefillPrompt($jsText,$jsMount,$jsFocus,$jsSend,false,false,$preuploadedCount,$jsTargetModel,$jsTargetThinking,$jsTargetMode)}catch(e){}",
             null,
         )
         if (autoFocus && !autoSend && !hasAttach && preuploadedCount <= 0) {
@@ -946,7 +982,7 @@ class MainActivity : Activity() {
                     loadingScreen.startLogoAnimation()
                 }
                 val target = deferredUrl ?: view.url
-                    ?.takeIf { it.startsWith("https://${SiteConfig.HOME_HOST}") }
+                    ?.takeIf { isHomeOriginUrl(it) }
                     ?: SiteConfig.HOME_URL
                 view.loadSiteUrl(target)
             }
@@ -1720,13 +1756,20 @@ class MainActivity : Activity() {
             return !act.isFinishing && !act.isDestroyed && act.isForeground
         }
 
+        /** Strict origin check (`https` + exact `HOME_HOST`), immune to prefix bypasses. */
+        internal fun isHomeOriginUrl(url: String?): Boolean {
+            if (url.isNullOrBlank()) return false
+            val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return false
+            return "https".equals(uri.scheme, ignoreCase = true) &&
+                SiteConfig.HOME_HOST.equals(uri.host, ignoreCase = true)
+        }
+
         /** Runs layout diagnostics against the live MainActivity WebView to avoid about:blank. */
         fun runLiveDiagnosticsFromSettings(): Boolean {
             val act = activeInstance?.get() ?: return false
             if (act.isFinishing || act.isDestroyed) return false
             val view = act.webViewOrNull ?: return false
-            val url = view.url ?: ""
-            if (!url.startsWith("https://${SiteConfig.HOME_HOST}")) return false
+            if (!isHomeOriginUrl(view.url)) return false
             act.runOnUiThread {
                 if (!act.isFinishing && !act.isDestroyed) act.runLayoutDiagnostics(view)
             }

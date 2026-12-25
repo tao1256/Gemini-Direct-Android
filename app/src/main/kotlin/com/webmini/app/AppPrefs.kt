@@ -34,6 +34,7 @@ const val PREF_SMART_IMAGE_COMPRESS = "smart_image_compress_enabled"
 const val PREF_INTERNAL_INTENT_TOKEN = "internal_intent_token"
 const val PREF_NOTIF_PROMPTED = "notif_permission_prompted"
 const val PREF_RECENT_CHATS = "recent_chat_shortcuts"
+const val PREF_MODEL_CATALOG_JSON = "cached_model_catalog_json"
 const val DEFAULT_PAGE_ZOOM = 95
 const val MIN_PAGE_ZOOM = 80
 const val MAX_PAGE_ZOOM = 110

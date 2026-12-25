@@ -349,7 +349,13 @@ class ShareHandler(private val activity: MainActivity) {
                             ) { myStageToken != tokenRef.get() || activity.isFinishing || activity.isDestroyed }
                         }
                         if (myStageToken != tokenRef.get() || activity.isFinishing || activity.isDestroyed) {
-                            if (optimizedVid?.wasCompressed == true) runCatching { optimizedVid.file.delete() }
+                            if (optimizedVid?.wasCompressed == true) {
+                                runCatching {
+                                    val p = optimizedVid.file.parentFile
+                                    optimizedVid.file.delete()
+                                    p?.delete()
+                                }
+                            }
                             if (optimizedOff?.wasCompressed == true) runCatching { optimizedOff.file.delete() }
                             return@thread
                         }
@@ -460,7 +466,13 @@ class ShareHandler(private val activity: MainActivity) {
                             ) { myStageToken != tokenRef.get() }
                         }
                         if (myStageToken != tokenRef.get()) {
-                            if (optimizedVid?.wasCompressed == true) runCatching { optimizedVid.file.delete() }
+                            if (optimizedVid?.wasCompressed == true) {
+                                runCatching {
+                                    val p = optimizedVid.file.parentFile
+                                    optimizedVid.file.delete()
+                                    p?.delete()
+                                }
+                            }
                             if (optimizedOff?.wasCompressed == true) runCatching { optimizedOff.file.delete() }
                             return@thread
                         }

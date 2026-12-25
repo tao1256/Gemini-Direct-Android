@@ -122,6 +122,40 @@ internal class WebAppBridge(
         }
     }
 
+    /** Syncs live Gemini model & thinking-level catalog discovered from the main page DOM. */
+    @JavascriptInterface
+    fun onModelCatalogSynced(json: String?) {
+        if (json.isNullOrBlank() || json.length > 12_288) return
+        activity.runOnUiThread {
+            if (hostWebView === activity.webViewOrNull && hostAllowed() && isGeminiHomeUrl(hostWebView.url)) {
+                ModelCatalogStore.mergeFromJsJson(activity.applicationContext, json)
+            }
+        }
+    }
+
+    /** Reports outcome of a deterministic mode/model/thinking switch triggered on the main page. */
+    @JavascriptInterface
+    fun onModelSwitchResult(
+        token: Long,
+        ok: Boolean,
+        appliedMode: String?,
+        appliedModel: String?,
+        appliedThinking: String?,
+        detail: String?,
+    ) {
+        if (!ok) return
+        activity.runOnUiThread {
+            if (hostWebView === activity.webViewOrNull && hostAllowed() && isGeminiHomeUrl(hostWebView.url)) {
+                ModelCatalogStore.updateSelectedLocally(
+                    activity.applicationContext,
+                    appliedMode.orEmpty(),
+                    appliedModel.orEmpty(),
+                    appliedThinking.orEmpty(),
+                )
+            }
+        }
+    }
+
     /** navigator.share({ text }) fallback: copies silently, the site shows its own "Copied!". */
     @JavascriptInterface
     fun copyToClipboard(text: String?) {
@@ -284,6 +318,13 @@ internal class WebAppBridge(
             val uri = Uri.parse(url)
             val scheme = uri.scheme?.lowercase(Locale.ROOT)
             return scheme == "https" && NavigationPolicy.isAllowedHost(uri.host)
+        }
+
+        private fun isGeminiHomeUrl(url: String?): Boolean {
+            if (url == null) return false
+            val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return false
+            return "https".equals(uri.scheme, ignoreCase = true) &&
+                SiteConfig.HOME_HOST.equals(uri.host, ignoreCase = true)
         }
 
         /**

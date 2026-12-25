@@ -2,6 +2,16 @@
 
 All notable changes to **Gemini Direct for Android** are documented in this file.
 
+## [v6.2] - 2026-12-25
+### Added
+- **桌面小组件「对话 / 任务」双模式 + 动态模型与思考强度无感切换**：零硬编码实时同步当前账号（Free / Pro / Ultra）在对话与任务模式下的独立模型目录与思考强度菜单，未解锁档位（如 `Carbon`）自动灰显加锁 `🔒` 防误触；支持 ~100–200 ms 离屏无动画静默预切换，点发送直接以目标配置 0 延迟直达，取消小组件不污染持久化模式。
+- **小组件视频直拍 + 全屏预览播放器 + 720p 后台秒传**：附件栏升级为 4 胶囊（`相机 | 视频 | 相册 | 文件`，支持小屏横滑与长按「相机」/「再拍」震动直达拍视频）；新增沉浸式全屏视频预览播放器 `QuickVideoPreviewDialog`（带播放/暂停、进度条拖拽、切后台自动暂停恢复、`AUDIOFOCUS_GAIN_TRANSIENT` 音频焦点与一键删除）；硬件视频压缩升级为 `>4 MB` 触发 → **720p @ 15fps @ 1.2 Mbps HEVC / 1.8 Mbps H.264**，并接入双线程后台边打字边预上传。
+- **老版本内置代理配置静默迁移**：从 `v5.4–v5.8` 覆盖升级时自动校验并无损迁移旧目录代理配置至 `noBackupFilesDir`，直接恢复全部节点与「节点与测速」面板。
+### Fixed & Hardened
+- 补齐 `QuickAskOverlayActivity` 的 `configChanges` 与完整 `onSaveInstanceState` 恢复，彻底修复横竖屏拍照/录视频或系统回收重建后所有图片消失的问题。
+- 修复侧边栏「删除对话？」弹窗闪烁与右下角输入框穿模；补全 Base UI 弹窗与抽屉识别及关闭自清复位，适配平板/折叠屏常驻侧栏。
+- 完成两轮独立零信任代码审查与全量收口：封死 MCP 权限弹窗隔离防线，消除离屏探测/预切换/跨模式预上传竞态与误重载，增加 24 MB 预上传内存上限与临时副本即时清理，补齐部分/全量预上传回退 URI 读权限保活，升级 `MainActivity` 5 处域名校验为 `Uri.parse` 严格同源校验。
+
 ## [v6.1.4] - 2026-12-25
 ### Fixed & Hardened
 - 设置页内置代理浏览器加固：`SettingsActivity.onDestroy()` 主动释放内置浏览器与节点测速弹窗杜绝 `WindowLeaked`；补齐 API 21–23 域名白名单重载与初始 `url` / `html_url` 白名单及 `null` 校验；拦截非主帧 `iframe` 静默外跳；覆写 `onRenderProcessGone()` 防止渲染崩溃拖垮宿主 App；消除闭包强引用 `dialog`。

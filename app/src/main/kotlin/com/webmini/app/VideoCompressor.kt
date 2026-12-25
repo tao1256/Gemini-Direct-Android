@@ -34,15 +34,15 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.min
 
 /**
- * Hardware-accelerated 1080p video optimizer built on Google's Jetpack Media3 [Transformer].
+ * Hardware-accelerated 720p video optimizer built on Google's Jetpack Media3 [Transformer].
  *
- * Strategy ("1080p sharpness ALWAYS — slash wasted 60fps & 4K bloat for fast Gemini uploads"):
- * - Triggers ONLY on videos >= 12 MB (short clips skip in <1 ms).
- * - Keeps full 1080p sharpness (downscales ONLY when shortSide > 1080; never upscales 720p).
- * - Uses hardware HEVC (H.265) on Android 10+ (45% smaller at identical visual sharpness),
+ * Strategy ("Fast 720p HD uploads — slash 1080p/4K & 60fps bloat by 90%+ for Gemini"):
+ * - Triggers on videos >= 4 MB (tiny clips skip in <1 ms).
+ * - Downscales 1080p / 4K cleanly to 720p HD (never upscales <=720p).
+ * - Uses hardware HEVC (H.265) on Android 10+ (~50% smaller at crisp visual sharpness),
  *   automatically falling back to hardware H.264 (AVC) if HEVC is unavailable or fails.
- * - Drops Gemini-unused high framerates (60/120 fps -> 24 fps for <=2 min clips, 15 fps for >2 min
- *   long videos) so every single 1080p frame gets 2.5x-4x more bits for crisp text/code/slides!
+ * - Drops Gemini-unused high framerates (30/60/120 fps -> 15 fps for <=2 min clips, 12 fps for
+ *   >2 min long videos) so every 720p frame stays sharp at ~900 kbps (~0.7 MB for a 6s clip).
  * - Tone-maps Samsung/iPhone 10-bit HDR10+/HLG cleanly to SDR via OpenGL, preserves AAC audio.
  * - Savings gate (>= 20% smaller) + zero-loss fallback to original URI/File on any failure.
  */
@@ -51,16 +51,16 @@ internal object VideoCompressor {
 
     private const val TAG = SiteConfig.LOG_TAG
     private const val CACHE_SUBDIR = "compressed_videos"
-    private const val MIN_COMPRESS_BYTES = 12L * 1024L * 1024L
+    private const val MIN_COMPRESS_BYTES = 4L * 1024L * 1024L
     private const val SKIP_SIZE_CAP_BYTES = 95L * 1024L * 1024L
-    private const val MAX_SHORT_SIDE_PX = 1080
+    private const val MAX_SHORT_SIDE_PX = 720
     private const val LONG_VIDEO_THRESHOLD_MS = 120_000L // 2 minutes
-    private const val SHORT_VIDEO_FPS = 24f
-    private const val LONG_VIDEO_FPS = 15f
-    private const val SHORT_HEVC_BITRATE = 2_200_000
-    private const val SHORT_AVC_BITRATE = 3_200_000
-    private const val LONG_HEVC_BITRATE = 1_400_000
-    private const val LONG_AVC_BITRATE = 2_100_000
+    private const val SHORT_VIDEO_FPS = 15f
+    private const val LONG_VIDEO_FPS = 12f
+    private const val SHORT_HEVC_BITRATE = 1_200_000
+    private const val SHORT_AVC_BITRATE = 1_800_000
+    private const val LONG_HEVC_BITRATE = 800_000
+    private const val LONG_AVC_BITRATE = 1_200_000
     private const val MIN_SAVINGS_RATIO = 0.80 // Must shrink by >= 20%
     private const val STALE_CACHE_MS = 30L * 60L * 1000L
     private const val MIN_TIMEOUT_MS = 60_000L
@@ -153,6 +153,7 @@ internal object VideoCompressor {
         file: File,
         name: String,
         mime: String,
+        showToast: Boolean = true,
         isCancelled: () -> Boolean = { false },
     ): CompressedVideo {
         val original = CompressedVideo(file, name, mime, wasCompressed = false)
@@ -171,6 +172,7 @@ internal object VideoCompressor {
                 srcSize = file.length(),
                 srcName = name,
                 meta = meta,
+                showToast = showToast,
                 isCancelled = isCancelled,
             ) ?: original
         } catch (t: Throwable) {
@@ -215,6 +217,7 @@ internal object VideoCompressor {
         srcSize: Long,
         srcName: String,
         meta: VideoMeta,
+        showToast: Boolean = true,
         isCancelled: () -> Boolean,
     ): CompressedVideo? {
         val isLong = meta.durationMs > LONG_VIDEO_THRESHOLD_MS
@@ -242,7 +245,7 @@ internal object VideoCompressor {
             else -> SHORT_AVC_BITRATE
         }
 
-        // Skip videos that are already <=1080p, already near/below target bitrate, and under 95MB.
+        // Skip videos that are already <=720p, already near/below target bitrate, and under 95MB.
         val actualBitrate: Long = if (meta.bitrate > 0L) {
             meta.bitrate
         } else if (meta.durationMs > 0L && srcSize > 0L) {
@@ -262,12 +265,14 @@ internal object VideoCompressor {
         val baseName = srcName.substringBeforeLast('.').ifBlank { "video" }
             .replace(Regex("[^A-Za-z0-9_\\-\\u4e00-\\u9fa5]"), "_")
             .take(44)
-        val outName = "${baseName}_1080p.mp4"
+        val outName = "${baseName}_720p.mp4"
 
         synchronized(transcodeLock) {
             if (isCancelled()) return null
-            mainHandler.post {
-                runCatching { Toast.makeText(appCtx, "正在 1080p 高清压缩视频…", Toast.LENGTH_SHORT).show() }
+            if (showToast) {
+                mainHandler.post {
+                    runCatching { Toast.makeText(appCtx, "正在 720p 高速压缩视频…", Toast.LENGTH_SHORT).show() }
+                }
             }
             var usedMime = primaryMime
             val first = runSinglePass(
@@ -319,8 +324,8 @@ internal object VideoCompressor {
 
             Log.i(
                 TAG,
-                "VideoCompressor: ${srcSize / 1024 / 1024}MB -> ${outBytes / 1024 / 1024}MB " +
-                    "(${meta.width}x${meta.height}, ${meta.durationMs / 1000}s, ${targetFps.toInt()}fps, $usedMime)",
+                "VideoCompressor: ${srcSize / 1024}KB -> ${outBytes / 1024}KB " +
+                    "(${dispW}x${dispH} -> ${targetW}x${targetH}, ${meta.durationMs / 1000}s, ${targetFps.toInt()}fps, $usedMime)",
             )
             return CompressedVideo(chosen, outName, "video/mp4", wasCompressed = true)
         }
