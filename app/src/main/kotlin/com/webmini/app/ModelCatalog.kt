@@ -120,11 +120,13 @@ internal object ModelCatalogStore {
         val updatedToNotify: ModelCatalog? = synchronized(storeLock) {
             val old = load(appCtx)
 
+            val chatObj = obj.optJSONObject("chatCatalog")
+            val taskObj = obj.optJSONObject("taskCatalog")
             val hasExplicitTaskFlag = obj.has("hasTaskMode") && !obj.isNull("hasTaskMode")
-            val finalHasTask = if (hasExplicitTaskFlag) {
-                obj.optBoolean("hasTaskMode", false)
-            } else {
-                old.hasTaskMode
+            val finalHasTask = when {
+                isOffscreenProbe && !obj.optBoolean("hasTaskMode", false) && taskObj == null && old.hasTaskMode -> true
+                hasExplicitTaskFlag -> obj.optBoolean("hasTaskMode", false)
+                else -> old.hasTaskMode
             }
 
             val reportedMode = sanitizeMode(obj.optString("mode", ""))
@@ -136,9 +138,6 @@ internal object ModelCatalogStore {
 
             val finalChatLabel = sanitizeTabLabel(obj.optString("chatTabLabel", ""), old.chatTabLabel)
             val finalTaskLabel = sanitizeTabLabel(obj.optString("taskTabLabel", ""), old.taskTabLabel)
-
-            val chatObj = obj.optJSONObject("chatCatalog")
-            val taskObj = obj.optJSONObject("taskCatalog")
 
             var finalChat = old.chat
             var finalTask = old.task
@@ -223,13 +222,12 @@ internal object ModelCatalogStore {
         val newModels = parseModelOptions(obj.optJSONArray("models"))
         val finalModels = when {
             newModels.isEmpty() -> old.models
-            isOffscreenProbe && newModels.size < old.models.size -> {
+            isOffscreenProbe && old.models.any { it.locked } -> {
                 // Guard against early offscreen probes missing late-hydrated locked tiers (e.g. Carbon):
-                // if all newly probed models exist in old unlocked models and old had locked tiers, preserve those locked tiers.
+                // preserve locked tiers still present in old but absent from the newly probed list.
                 val newNamesLower = newModels.map { it.name.lowercase() }.toSet()
                 val oldLockedMissing = old.models.filter { it.locked && it.name.lowercase() !in newNamesLower }
-                val oldNamesLower = old.models.map { it.name.lowercase() }.toSet()
-                if (oldLockedMissing.isNotEmpty() && newNamesLower.all { it in oldNamesLower }) {
+                if (oldLockedMissing.isNotEmpty()) {
                     (newModels + oldLockedMissing).take(MAX_MODELS)
                 } else {
                     newModels

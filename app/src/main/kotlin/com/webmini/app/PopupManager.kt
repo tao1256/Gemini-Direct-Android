@@ -253,17 +253,10 @@ internal class PopupManager(private val activity: MainActivity) {
      * if the popup was part of a sign-in.
      */
     private fun removeForExternalLink(popup: WebView, state: PopupState, url: String?) {
-        if (url == null) return
-        val host = try {
-            Uri.parse(url).host
-        } catch (_: Exception) {
-            null
-        }
-        // Only called after the policy routed this URL out of the app, so any host qualifies.
-        if (host != null) {
-            remove(popup)
-            reloadMainAfterLogin(state)
-        }
+        if (url.isNullOrBlank()) return
+        // Only called after the policy routed this URL out of the app (including mailto:/tel:/intent:).
+        remove(popup)
+        reloadMainAfterLogin(state)
     }
 
     /**
@@ -295,7 +288,7 @@ internal class PopupManager(private val activity: MainActivity) {
             val scheme = uri.scheme?.lowercase(Locale.ROOT) ?: return
             if (scheme != "http" && scheme != "https") return
             val host = uri.host
-            if (host != null && !NavigationPolicy.isAllowedHost(host)) {
+            if (scheme != "https" || host.isNullOrBlank() || !NavigationPolicy.isAllowedHost(host)) {
                 Log.w(TAG, "popup reached non-allowlisted origin; bridge trust revoked: $url")
                 bridge.revokeTrust()
             }

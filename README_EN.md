@@ -34,7 +34,7 @@
   <img src="https://img.shields.io/github/actions/workflow/status/tao1256/Gemini-Direct-Android/build-apk.yml?label=CI&logo=github" alt="CI Status">
 </p>
 
-**[📥 Download Latest APK (v6.2)](https://github.com/tao1256/Gemini-Direct-Android/releases/latest)** · **[✨ Key Features](#-key-features)** · **[⚡ 3-Step Quick Start](#-3-step-quick-start)** · **[💻 Mobile-to-PC MCP](docs/MCP_GUIDE.md)** · **[🛡️ Security](#-security--privacy)** · **[📋 Changelog](CHANGELOG.md)**
+**[📥 Download Latest APK (v6.2.1)](https://github.com/tao1256/Gemini-Direct-Android/releases/latest)** · **[✨ Key Features](#-key-features)** · **[⚡ 3-Step Quick Start](#-3-step-quick-start)** · **[💻 Mobile-to-PC MCP](docs/MCP_GUIDE.md)** · **[🛡️ Security](#-security--privacy)** · **[📋 Changelog](CHANGELOG.md)**
 
 <br>
 
@@ -61,7 +61,7 @@
 | 🚀 | **Configure Once, Zero VPN Slot** | Supports **HTTPS subscriptions (Clash YAML / Base64 / `vmess` / `vless` / `trojan` / `ss` / `hy2`)** and local YAML (auto-migrating `v5.4–v5.8` legacy configs); process-scoped `ProxyController` routing automatically yields whenever you manually enable an external system VPN. |
 | 🧭 | **Node Switcher, Latency Test & 7-Day Auto-Refresh** | Built-in **Nodes & Latency Test** dialog in Settings: concurrent latency badges, one-tap switch between **Auto Tiered Routing** (Residential → Non-HK/MO → `HKMO-AI` hot backup → Metered) and **Manual Pinning**, plus optional **7-day silent subscription refresh**. |
 | 🎬 | **Smart HD Media Compression** | **Images**: `>450 KB` → crisp 2560px (1440px tall-screenshot guard, 32-bit color, ~10× faster);<br>**Videos**: `>4 MB` → Jetpack Media3 hardware **720p @ 15fps @ 1.2 Mbps** HEVC/H.264 (+ HDR→SDR, 90%–95%+ smaller + background pre-upload);<br>**Office**: `>3 MB` `.pptx`/`.docx`/`.xlsx` → compresses embedded media only (**100% lossless text, formulas, charts & layout**). |
-| 💻 | **One-Tap `@MCP` PC Control** | Set your Gemini web MCP connector name in Settings and tap 💻 in the composer or widget to attach `@ConnectorName` in one tap ([Setup Guide](docs/MCP_GUIDE.md)). |
+| 💻 | **One-Tap `@MCP` PC Control** | Set your Gemini web MCP connector name in Settings and tap 💻 in the composer or widget to attach `@ConnectorName` in one tap; includes an opt-in **Auto-Confirm MCP Tool Permissions** toggle (off by default, strictly scoped to your configured connector name) and a [Setup Guide](docs/MCP_GUIDE.md). |
 | 📤 | **Multi-File System Share** | Full `ACTION_SEND_MULTIPLE` support: share up to **10** images, videos, PDFs, or Office files directly from Gallery / Files into Gemini with automatic batch compression. |
 | 🔄 | **In-App Proxy Updates with Notification Progress** | Update directly from Settings over the embedded proxy with a **live notification progress bar + Cancel action**, proxy kept alive until finished, and strict **SHA-256 + signing certificate verification**. |
 | 🔋 | **Minimal Permissions & Zero Standby Drain** | **No GMS, no VPN slot, no overlay permission** (`SYSTEM_ALERT_WINDOW` removed in `v6.1.1`); 2 s JS freeze + 90 s idle core shutdown. |
@@ -84,7 +84,7 @@ flowchart LR
 
 ## ⚡ 3-Step Quick Start
 
-1. **Install APK**: Download `Gemini-v6.2.apk` from [Latest Releases](https://github.com/tao1256/Gemini-Direct-Android/releases/latest) (Android 5.0+, ARM64 devices auto-enable the embedded core).
+1. **Install APK**: Download `Gemini-v6.2.1.apk` from [Latest Releases](https://github.com/tao1256/Gemini-Direct-Android/releases/latest) (Android 5.0+, ARM64 devices auto-enable the embedded core).
 2. **Import Subscription Once**: Long-press the app icon → **Gemini Settings** → **Network & Embedded Proxy** → paste your `https://` subscription URL or pick a local Clash YAML. Use **Nodes & Latency Test** anytime to benchmark or pin a node.
 3. **Chat & Add Widget**: Sign in with your Google account, add the **Gemini Quick-Ask Bar** widget to your home screen, and stay up to date via **Settings → Check for Updates**.
 

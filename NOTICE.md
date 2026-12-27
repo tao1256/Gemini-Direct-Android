@@ -6,7 +6,7 @@ This repository (**Gemini Direct for Android**, Copyright (c) 2026 tao1256) is a
 - Embedded MetaCubeX/mihomo core integration with process-scoped AndroidX `ProxyController` routing (zero VPN slot);
 - Authenticated loopback node switcher, concurrent latency tester, and 7-day background subscription auto-refresh;
 - Zero-latency home-screen widget prewarming with fail-closed background pre-upload & instant cancel on edit/delete;
-- Smart HD compression for images (2560px), videos (Jetpack Media3 full 1080p), and OOXML Office embedded images;
+- Smart HD compression for images (2560px), videos (Jetpack Media3 720p HEVC/H.264), and OOXML Office embedded images;
 - One-tap `@MCP` PC connector, multi-file system share (`ACTION_SEND_MULTIPLE`), and in-app SHA-256 + signing-certificate verified self-updater with notification progress;
 - Full security hardening, zero-overlay-permission cleanup, and OLED / zero-standby-drain optimizations.
 

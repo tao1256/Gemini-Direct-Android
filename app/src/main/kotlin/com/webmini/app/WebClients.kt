@@ -54,6 +54,7 @@ internal class WebClients(private val activity: MainActivity) {
         val uri = Uri.parse(url)
         val scheme = uri.scheme?.lowercase()
         activity.isMainFrameAllowed = scheme == "https" && NavigationPolicy.isAllowedHost(uri.host)
+        activity.mainBridge?.updateHostOrigin(url)
     }
 
     /** Cancels pending delayed overlay runnables bound to [view]. */
@@ -209,6 +210,7 @@ internal class WebClients(private val activity: MainActivity) {
             // window never shows the loading screen.
             val task = Runnable {
                 if (view === activity.webViewOrNull &&
+                    activity.isForeground &&
                     !activity.isFinishing &&
                     !activity.isDestroyed &&
                     !activity.initialLoadComplete &&
@@ -241,6 +243,7 @@ internal class WebClients(private val activity: MainActivity) {
                 return
             }
             updateMainFrameAllowed(url)
+            dismissOfflineDialog()
             recoveryReloadPending = false
             // A finished load marks this launch as non-crashing.
             CrashTracker.reset()
@@ -251,6 +254,7 @@ internal class WebClients(private val activity: MainActivity) {
             }
             RecentShortcuts.recordVisit(activity, url, view.title)
             injectAllOverrides(view, url)
+            if (MainActivity.isHomeOriginUrl(url)) activity.onMainPageFinishedForCatalogProbe(view, url)
             activity.share.kickPendingSharePipelines()
             if (activity.initialLoadComplete) {
                 activity.dispatchPendingQuickAskIfHealthy(view)
@@ -290,6 +294,7 @@ internal class WebClients(private val activity: MainActivity) {
         // Do NOT set initialLoadComplete=true before hideNow(); hideNow() itself checks and sets it!
         activity.loadingScreen.hideNow()
         activity.dispatchPendingQuickAskIfHealthy(view)
+        if (MainActivity.isHomeOriginUrl(url)) activity.onMainPageFinishedForCatalogProbe(view, url)
     }
 
     /** onPageFinished fallback, and re-injection after SPA navigations. */
@@ -326,8 +331,9 @@ internal class WebClients(private val activity: MainActivity) {
     }
 
     /** Offline dialog with retry, shown for main-frame load failures. */
-    private fun showOfflineDialog() {
+    internal fun showOfflineDialog() {
         activity.runOnUiThread {
+            if (!activity.isForeground) return@runOnUiThread
             if (activity.isFinishing || activity.isDestroyed || offlineDialog != null) return@runOnUiThread
             // While Clash Meta is actively booting up on cold start, keep the aurora splash instead
             // of flashing a premature offline error dialog before tun0/DNS finishes warming up.
@@ -337,7 +343,7 @@ internal class WebClients(private val activity: MainActivity) {
                     activity.autoClashSilentRetried = true
                     val view = activity.webViewOrNull
                     view?.postDelayed({
-                        if (!activity.isFinishing && !activity.isDestroyed && mainFrameLoadFailed) {
+                        if (!activity.isFinishing && !activity.isDestroyed && activity.isForeground && mainFrameLoadFailed) {
                             mainFrameLoadFailed = false
                             view.loadSiteUrl(lastSiteUrl ?: SiteConfig.HOME_URL)
                         }

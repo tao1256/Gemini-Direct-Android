@@ -27,6 +27,9 @@
   var ambientEnabled = true;
   var powerSaverEnabled = false;
   var mcpChipEnabled = true;
+  var mcpAutoAllowEnabled = false;
+  var lastMcpAutoAllowAt = 0;
+  var lastMcpAutoScanAt = 0;
   var appActive = true;
   var isIdle = false;
   var isScrolling = false;
@@ -43,6 +46,13 @@
   var modelSwitchInFlight = false;
   var modelCatalogProbing = false;
   var modelProbeRunToken = 0;
+  var pendingMenuCloseAfterDialog = false;
+  var pendingProbeRestoreAfterDialog = false;
+  var pendingProbeRestoreMode = 'chat';
+  var pendingProbeRestoreTab = null;
+  var probeModeSwitched = false;
+  var probeOrigTabRef = null;
+  var probeOrigModeRef = 'chat';
   var bgWatchTimer = 0;
   var mcpPickTimers = [];
   var prefillRunToken = 0;
@@ -53,6 +63,7 @@
   var scrollDeadline = 0;
   var lastPath = location.pathname || '';
   var routeEnteredAt = Date.now();
+  var flattenBudgetAt = Date.now();
   var bannerScanCount = 0;
   var clipScanCount = 0;
   var homeFlattenedPath = '';
@@ -72,7 +83,7 @@
     homeFlattenedPath = '';
     flattenMissCount = 0;
     flattenHitCount = 0;
-    routeEnteredAt = Date.now();
+    flattenBudgetAt = Date.now();
   }
 
   var reducedMotionQuery = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
@@ -116,6 +127,13 @@
   window.__geminiSetMcpChip = function (enabled) {
     mcpChipEnabled = !!enabled;
     syncMcpChip();
+  };
+
+  window.__geminiSetMcpAutoAllow = function (enabled) {
+    mcpAutoAllowEnabled = !!enabled;
+    if (mcpAutoAllowEnabled) {
+      try { maybeAutoAllowMcpCard(); } catch (e) {}
+    }
   };
 
   window.__geminiSetMcpName = function (name) {
@@ -1003,7 +1021,7 @@
 
   function isConversationPage() {
     var p = location.pathname || '';
-    if (/^\/(app|gem\/[^/]+)\/[^/]+/.test(p)) return true;
+    if (/^\/(?:u\/\d+\/)?(?:app|gem\/[^/]+)\/[^/]+/i.test(p)) return true;
     if (document.querySelector('[aria-label="你"], [aria-label="You"], user-query, model-response, .conversation-container')) return true;
     return false;
   }
@@ -1547,7 +1565,7 @@
     var curPath = location.pathname || '/';
     var now = Date.now();
     if (homeFlattenedPath === curPath) {
-      if (flattenHitCount >= 2 || now - routeEnteredAt > 2500) return;
+      if (flattenHitCount >= 2 || now - flattenBudgetAt > 2500) return;
       if (now - lastFlattenAt < 1000) return;
     }
     if (flattenMissCount >= 4) return;
@@ -2793,6 +2811,260 @@
     return false;
   }
 
+  var MCP_THIRD_PARTY_APP_NAMES = [
+    'Gmail',
+    'Google 云端硬盘',
+    'Google Drive',
+    'Google Keep',
+    'Google Docs',
+    'Google 文档',
+    'Google 日历',
+    'Google Calendar',
+    'Google Workspace',
+    'YouTube',
+    'Google Maps',
+    'Google 地图',
+    'Google 航班',
+    'Google 酒店',
+    'NotebookLM',
+    'Google Photos',
+    'Google 相册',
+    'Google Sheets',
+    'Google 表格',
+    'Google Slides',
+    'Google 幻灯片',
+    'Google 通讯录',
+    'Google Contacts',
+    'Google Tasks',
+    'Google 任务',
+    'Google 搜索',
+    'Google Search',
+    'Chrome',
+    'GitHub',
+    'Notion',
+    'Slack',
+    'Figma',
+    'Linear',
+    'WhatsApp',
+    'Spotify'
+  ];
+
+  var MCP_GENERIC_FORBIDDEN_NAMES = [
+    '允许', '拒绝', '确认', '取消', '工具', '文件', '电脑',
+    'gemini', 'google', 'allow', 'deny', 'tool', 'file', 'mcp'
+  ];
+
+  function isGenericForbiddenMcpName(lowerTarget) {
+    for (var i = 0; i < MCP_GENERIC_FORBIDDEN_NAMES.length; i++) {
+      if (lowerTarget === MCP_GENERIC_FORBIDDEN_NAMES[i]) return true;
+    }
+    return false;
+  }
+
+  function normalizeMcpButtonText(el) {
+    if (!el) return '';
+    var txt = '';
+    try {
+      var blocks = collectCleanTextBlocks(el);
+      if (blocks.length > 0) {
+        var parts = [];
+        for (var i = 0; i < blocks.length; i++) {
+          if (blocks[i] && blocks[i].text) parts.push(blocks[i].text);
+        }
+        txt = parts.join(' ').replace(/\s+/g, ' ').trim();
+      }
+    } catch (e) {}
+    if (!txt) {
+      txt = String(el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
+    }
+    if (!txt && el.getAttribute) {
+      txt = String(el.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
+    }
+    return txt;
+  }
+
+  function isMcpAlwaysAllowLabel(label) {
+    return label === '始终允许' || /^always\s+allow$/i.test(label);
+  }
+
+  function isMcpAllowOnceLabel(label) {
+    return label === '允许一次' || /^allow\s+once$/i.test(label);
+  }
+
+  function isMcpDenyLabel(label) {
+    var t = String(label || '').replace(/[’‘]/g, "'").replace(/\s+/g, ' ').trim().toLowerCase();
+    return t === '不允许' || t === '拒绝' || t === 'deny' || t === 'decline' ||
+      t === "don't allow" || t === 'do not allow';
+  }
+
+  function isMcpButtonDisabled(btn) {
+    if (!btn) return true;
+    if (btn.disabled === true) return true;
+    if (btn.hasAttribute && btn.hasAttribute('disabled')) return true;
+    if (btn.getAttribute && btn.getAttribute('aria-disabled') === 'true') return true;
+    return false;
+  }
+
+  function cardHasMcpDenyButton(card) {
+    if (!card || !card.querySelectorAll) return false;
+    var btns = card.querySelectorAll('button, [role="button"]');
+    for (var i = 0; i < btns.length; i++) {
+      var b = btns[i];
+      if (!b || isMcpButtonDisabled(b)) continue;
+      if (!isMcpDenyLabel(normalizeMcpButtonText(b))) continue;
+      if (!isElementLayoutVisible(b)) continue;
+      return true;
+    }
+    return false;
+  }
+
+  function isThirdPartyMcpOwner(headerBlocks, targetName) {
+    var lowerTarget = String(targetName || '').toLowerCase();
+    if (!lowerTarget || !headerBlocks || headerBlocks.length === 0) return false;
+    var firstBlock = String((headerBlocks[0] && headerBlocks[0].text) || '').toLowerCase();
+    var joined = '';
+    for (var k = 0; k < headerBlocks.length; k++) {
+      if (headerBlocks[k] && headerBlocks[k].text) {
+        joined += (joined ? '\n' : '') + String(headerBlocks[k].text).toLowerCase();
+      }
+    }
+    var targetIdx = joined.indexOf(lowerTarget);
+    var beforeTarget = targetIdx >= 0 ? joined.slice(0, targetIdx) : joined;
+    for (var i = 0; i < MCP_THIRD_PARTY_APP_NAMES.length; i++) {
+      var appName = String(MCP_THIRD_PARTY_APP_NAMES[i] || '').toLowerCase();
+      if (!appName) continue;
+      if (lowerTarget === appName) return true;
+      if (firstBlock.indexOf(appName) !== -1) return true;
+      if (beforeTarget.indexOf(appName) !== -1) return true;
+    }
+    return false;
+  }
+
+  function headerBlocksMatchMcpOwner(headerBlocks, targetName) {
+    var lowerTarget = String(targetName || '').toLowerCase();
+    if (!lowerTarget || !headerBlocks || headerBlocks.length === 0) return false;
+    for (var i = 0; i < headerBlocks.length; i++) {
+      var raw = String((headerBlocks[i] && headerBlocks[i].text) || '').trim();
+      if (!raw) continue;
+      var cleaned = raw.replace(/^[@＠「『"'\[\(]+/, '').replace(/[」』"'\]\):：]+$/, '').replace(/\s+/g, ' ').trim().toLowerCase();
+      if (cleaned === lowerTarget) return true;
+    }
+    var qText = String((headerBlocks[headerBlocks.length - 1] && headerBlocks[headerBlocks.length - 1].text) || '').replace(/\s+/g, ' ').trim();
+    var esc = escapeRegex(targetName);
+    var prefixRe = new RegExp('^[@＠「『"\'\\[\\(]?' + esc + '[」』"\'\\]\\)]?(?:\\s|$|[：:])', 'i');
+    if (prefixRe.test(qText)) return true;
+    var inlineRe = new RegExp('(?:要允许|允许\\s*Gemini|Allow\\s+Gemini)\\s*(?:使用|to\\s+use)?\\s*[@＠「『"\'\\[\\(]?' + esc + '(?:[」』"\'\\]\\)]|\\s|$|执行|访问|操作|to\\b)', 'i');
+    return inlineRe.test(qText);
+  }
+
+  /**
+   * Auto-confirms ONLY the permission card that belongs to the configured MCP connector name.
+   * Disabled by default; enabled exclusively through window.__geminiSetMcpAutoAllow.
+   * Returns true if a card was clicked in this pass, false otherwise.
+   */
+  function maybeAutoAllowMcpCard() {
+    // Guardrail 1: opt-in switch, top-level Gemini host, and never race model probing/switching.
+    if (!mcpAutoAllowEnabled) return false;
+    if (location.hostname !== 'gemini.google.com') return false;
+    if (modelSwitchInFlight || modelCatalogProbing) return false;
+
+    // Guardrail 2: throttle scans (450ms) separately from post-click cooldown (600ms).
+    var now = Date.now();
+    if (now - lastMcpAutoScanAt < 450) return false;
+    if (now - lastMcpAutoAllowAt < 600) return false;
+    lastMcpAutoScanAt = now;
+
+    // Guardrail 3: require a non-empty, non-generic configured connector name (>= 2 chars).
+    var targetName = String(MCP_CONNECTOR_NAME || '').replace(/[@＠]/g, '').replace(/\s+/g, ' ').trim();
+    var lowerTarget = targetName.toLowerCase();
+    if (targetName.length < 2 || isGenericForbiddenMcpName(lowerTarget)) return false;
+    for (var a = 0; a < MCP_THIRD_PARTY_APP_NAMES.length; a++) {
+      if (lowerTarget === String(MCP_THIRD_PARTY_APP_NAMES[a] || '').toLowerCase()) return false;
+    }
+
+    var MCP_PROMPT_RE = /(要允许|允许\s*Gemini|Allow\s+Gemini|permission\s+to)/i;
+    var STOP_BOUNDARY_SEL = 'body, html, main, chat-window, infinite-scroller, .conversation-container, user-query, model-response';
+    var FORBIDDEN_CHILD_SEL = 'user-query, model-response, rich-textarea, [data-gemini-ios-composer="1"]';
+
+    // Guardrail 4: filter buttons by cheap exact label FIRST, then check layout visibility to avoid reflows.
+    var buttons = document.querySelectorAll('button, [role="button"]');
+    for (var i = 0; i < buttons.length; i++) {
+      var el = buttons[i];
+      if (!el || isMcpButtonDisabled(el)) continue;
+      if (el.getAttribute && el.getAttribute('data-gemini-mcp-auto-clicked') === '1') continue;
+      if (el.closest && el.closest('header, nav, mat-sidenav, [role="menu"]')) continue;
+      var label = normalizeMcpButtonText(el);
+      var isAlways = isMcpAlwaysAllowLabel(label);
+      var isOnce = isMcpAllowOnceLabel(label);
+      if (!isAlways && !isOnce) continue;
+      if (!isElementLayoutVisible(el)) continue;
+
+      // Guardrail 5: walk up to the minimal complete permission card with strict boundary stops.
+      var card = null;
+      var cur = el.parentElement;
+      for (var depth = 0; cur && depth < 8; depth++, cur = cur.parentElement) {
+        if (!cur || cur.nodeType !== 1) break;
+        if (cur.matches && cur.matches(STOP_BOUNDARY_SEL)) break;
+        if (cur.closest && cur.closest('user-query')) break;
+        if (cur.querySelector && cur.querySelector(FORBIDDEN_CHILD_SEL)) break;
+        var rawCardText = cur.textContent || '';
+        if (rawCardText.length > 1200) break;
+        if (cur.querySelectorAll && cur.querySelectorAll('button, [role="button"]').length > 10) break;
+        if (!cardHasMcpDenyButton(cur)) continue;
+        var blocks = collectCleanTextBlocks(cur);
+        var qIdx = -1;
+        for (var bi = 0; bi < blocks.length; bi++) {
+          if (blocks[bi] && blocks[bi].text && MCP_PROMPT_RE.test(blocks[bi].text)) {
+            qIdx = bi;
+            break;
+          }
+        }
+        if (qIdx === -1) continue;
+        var headerBlocks = blocks.slice(0, qIdx + 1);
+        if (isThirdPartyMcpOwner(headerBlocks, targetName)) {
+          card = null;
+          break;
+        }
+        if (!headerBlocksMatchMcpOwner(headerBlocks, targetName)) continue;
+        card = cur;
+        break;
+      }
+      if (!card) continue;
+      if (card.getAttribute && card.getAttribute('data-gemini-mcp-auto-card-clicked') === '1') continue;
+
+      // Same-card priority: always prefer an enabled "Always allow" over "Allow once".
+      var cardButtons = card.querySelectorAll('button, [role="button"]');
+      var alwaysBtn = null;
+      var onceBtn = null;
+      for (var j = 0; j < cardButtons.length; j++) {
+        var cb = cardButtons[j];
+        if (!cb || isMcpButtonDisabled(cb)) continue;
+        if (cb.getAttribute && cb.getAttribute('data-gemini-mcp-auto-clicked') === '1') continue;
+        if (cb.closest && cb.closest('header, nav, mat-sidenav, [role="menu"]')) continue;
+        var cLabel = normalizeMcpButtonText(cb);
+        var cAlways = isMcpAlwaysAllowLabel(cLabel);
+        var cOnce = isMcpAllowOnceLabel(cLabel);
+        if (!cAlways && !cOnce) continue;
+        if (!isElementLayoutVisible(cb)) continue;
+        if (cAlways) {
+          if (!alwaysBtn) alwaysBtn = cb;
+        } else if (!onceBtn) {
+          onceBtn = cb;
+        }
+      }
+      var chosen = alwaysBtn || onceBtn;
+      if (!chosen) continue;
+
+      // Guardrail 6: single click per pass, tag both button and card to prevent double clicks.
+      chosen.setAttribute('data-gemini-mcp-auto-clicked', '1');
+      card.setAttribute('data-gemini-mcp-auto-card-clicked', '1');
+      lastMcpAutoAllowAt = Date.now();
+      try { chosen.click(); } catch (e) {}
+      return true;
+    }
+    return false;
+  }
+
   function stopBgWatcher() {
     if (bgWatchTimer) {
       clearInterval(bgWatchTimer);
@@ -2803,6 +3075,7 @@
   function startBgWatcher() {
     stopBgWatcher();
     var ticks = 0;
+    var autoAllowGraceUntil = 0;
     bgWatchTimer = setInterval(function () {
       ticks++;
       if (appActive || ticks > 26) {
@@ -2812,6 +3085,17 @@
       var bridge = window.AndroidBridge;
       if (!bridge || typeof bridge.onBackgroundEvent !== 'function') {
         stopBgWatcher();
+        return;
+      }
+      if (mcpAutoAllowEnabled) {
+        var autoClicked = false;
+        try { autoClicked = maybeAutoAllowMcpCard() === true; } catch (e) {}
+        if (autoClicked) {
+          autoAllowGraceUntil = Date.now() + 1800;
+          return;
+        }
+      }
+      if (Date.now() < autoAllowGraceUntil) {
         return;
       }
       if (hasMcpApprovalPrompt()) {
@@ -2927,7 +3211,7 @@
     for (var i = 0; i < dlgs.length; i++) {
       var d = dlgs[i];
       if (!d || !d.isConnected) continue;
-      if (d.closest && d.closest('[hidden], [aria-hidden="true"], [data-closed]')) continue;
+      if (d.closest && d.closest('[hidden], [aria-hidden="true"], [data-closed], [inert]')) continue;
       var st = window.getComputedStyle(d);
       if (st && (st.display === 'none' || st.visibility === 'hidden')) continue;
       var r = d.getBoundingClientRect();
@@ -3237,6 +3521,8 @@
       if (!el || el.id === MCP_CHIP_ID) continue;
       if (out.indexOf(el) !== -1) continue;
       if (el.closest('[role="dialog"], [role="alertdialog"], mat-dialog-container, mcp-permission')) continue;
+      var pane = el.closest && el.closest('.cdk-overlay-pane');
+      if (pane && !(el.closest && el.closest('[role="menu"]')) && !pane.querySelector('[role="menu"], .mat-mdc-menu-panel, mat-menu-panel')) continue;
       // Skip nested inner buttons inside an already-captured menuitem to avoid duplicate entries.
       var parentItem = el.parentElement && el.parentElement.closest ? el.parentElement.closest('[role="menuitem"], [role="menuitemradio"]') : null;
       if (parentItem && parentItem !== el && out.indexOf(parentItem) !== -1) continue;
@@ -3261,7 +3547,10 @@
   function closeOpenModelMenu() {
     try {
       // Strict security redline: never dismiss or send Escape while any modal / MCP permission dialog is open.
-      if (hasBlockingDialog()) return;
+      if (hasBlockingDialog()) {
+        if (findVisibleMenuItems().length > 0) pendingMenuCloseAfterDialog = true;
+        return;
+      }
       if (findVisibleMenuItems().length === 0) return;
 
       var snapSwitch = modelSwitchRunToken;
@@ -3293,7 +3582,10 @@
       setTimeout(function () {
         try {
           if (snapSwitch !== modelSwitchRunToken || snapProbe !== modelProbeRunToken) return;
-          if (hasBlockingDialog()) return;
+          if (hasBlockingDialog()) {
+            if (findVisibleMenuItems().length > 0) pendingMenuCloseAfterDialog = true;
+            return;
+          }
           if (findVisibleMenuItems().length === 0) return;
           var btn = findModelTriggerButton();
           if (btn && btn.getAttribute('aria-expanded') === 'true') {
@@ -3302,6 +3594,52 @@
         } catch (e2) {}
       }, 45);
     } catch (e) {}
+  }
+
+  function stripCatalogSubtitleEntries(list) {
+    if (!list || typeof list.length !== 'number') return list;
+    var out = [];
+    for (var i = 0; i < list.length; i++) {
+      var item = list[i];
+      if (item && typeof item === 'object') {
+        var copy = {};
+        for (var k in item) {
+          if (Object.prototype.hasOwnProperty.call(item, k) && k !== 'subtitle') {
+            copy[k] = item[k];
+          }
+        }
+        out.push(copy);
+      } else {
+        out.push(item);
+      }
+    }
+    return out;
+  }
+
+  function buildCompactModelCatalogPayload(payload) {
+    var compact = {};
+    for (var k in payload) {
+      if (Object.prototype.hasOwnProperty.call(payload, k)) {
+        compact[k] = payload[k];
+      }
+    }
+    function compactCatalog(cat) {
+      if (!cat || typeof cat !== 'object') return cat;
+      var catCopy = {};
+      for (var ck in cat) {
+        if (Object.prototype.hasOwnProperty.call(cat, ck)) {
+          catCopy[ck] = cat[ck];
+        }
+      }
+      if (catCopy.models) catCopy.models = stripCatalogSubtitleEntries(catCopy.models);
+      if (catCopy.thinkingLevels) catCopy.thinkingLevels = stripCatalogSubtitleEntries(catCopy.thinkingLevels);
+      return catCopy;
+    }
+    if (compact.chatCatalog) compact.chatCatalog = compactCatalog(compact.chatCatalog);
+    if (compact.taskCatalog) compact.taskCatalog = compactCatalog(compact.taskCatalog);
+    if (compact.models) compact.models = stripCatalogSubtitleEntries(compact.models);
+    if (compact.thinkingLevels) compact.thinkingLevels = stripCatalogSubtitleEntries(compact.thinkingLevels);
+    return compact;
   }
 
   function reportModelCatalog(payload, force) {
@@ -3313,6 +3651,24 @@
       jsonStr = JSON.stringify(payload);
     } catch (e) {
       return;
+    }
+    if (jsonStr && jsonStr.length > 12000) {
+      try {
+        var compactPayload = buildCompactModelCatalogPayload(payload);
+        var compactJson = JSON.stringify(compactPayload);
+        if (compactJson) jsonStr = compactJson;
+      } catch (eCompact) {}
+    }
+    if (jsonStr && jsonStr.length > 12000) {
+      if (payload && payload.source === 'offscreen_probe' && payload.probeComplete === true) {
+        try {
+          jsonStr = JSON.stringify({
+            source: 'offscreen_probe',
+            probeComplete: true,
+            restored: payload.restored !== false
+          });
+        } catch (eMin) {}
+      }
     }
     if (!jsonStr || jsonStr.length > 12000) return;
     if (!force && jsonStr === lastReportedModelKey) return;
@@ -3350,8 +3706,7 @@
         }
       }
       if (chatTab && taskTab) {
-        var taskSelected = taskTab.getAttribute('aria-selected') === 'true' ||
-          /\b(selected|active|is-selected)\b/i.test(String(taskTab.className || ''));
+        var taskSelected = isModeTabSelected(taskTab);
         return {
           hasTaskMode: true,
           activeMode: taskSelected ? 'task' : 'chat',
@@ -3363,6 +3718,12 @@
       }
     }
     return empty;
+  }
+
+  function isModeTabSelected(tab) {
+    if (!tab) return false;
+    if (tab.getAttribute && tab.getAttribute('aria-selected') === 'true') return true;
+    return /\b(selected|active|is-selected)\b/i.test(String(tab.className || ''));
   }
 
   function inspectOpenModelMenuState(curModel) {
@@ -3460,7 +3821,7 @@
   }
 
   function syncPassiveModelState(fromUserClick) {
-    if (modelCatalogProbing || modelSwitchInFlight || hasBlockingDialog()) return;
+    if (modelCatalogProbing || modelSwitchInFlight || hasBlockingDialog() || pendingProbeRestoreAfterDialog || pendingMenuCloseAfterDialog) return;
     var btn = findModelTriggerButton();
     var btnParts = readCurrentModelPartsFromButton(btn);
     var curModel = btnParts.model;
@@ -3543,15 +3904,91 @@
     }
   };
 
+  var modelProbeUserInputWatcher = null;
+
+  function handleModelProbeUserInputEvent(e) {
+    if (!e || e.isTrusted !== true) return;
+    var clickedModeTab = false;
+    try {
+      var tabEl = e.target && e.target.closest ? e.target.closest('[role="tab"]') : null;
+      if (tabEl) {
+        var tabs = findModeTabs();
+        if (tabs && (tabEl === tabs.chatTab || tabEl === tabs.taskTab)) {
+          clickedModeTab = true;
+        }
+      }
+    } catch (errTab) {}
+    if (clickedModeTab) {
+      pendingProbeRestoreAfterDialog = false;
+      pendingProbeRestoreTab = null;
+    }
+    try { window.__geminiAbortModelProbe(!clickedModeTab); } catch (err) {}
+  }
+
+  function installModelProbeUserInputWatchers() {
+    clearModelProbeUserInputWatchers();
+    modelProbeUserInputWatcher = handleModelProbeUserInputEvent;
+    try { document.addEventListener('pointerdown', modelProbeUserInputWatcher, true); } catch (e1) {}
+    try { document.addEventListener('keydown', modelProbeUserInputWatcher, true); } catch (e2) {}
+    try { document.addEventListener('input', modelProbeUserInputWatcher, true); } catch (e3) {}
+  }
+
+  function clearModelProbeUserInputWatchers() {
+    if (!modelProbeUserInputWatcher) return;
+    var handler = modelProbeUserInputWatcher;
+    modelProbeUserInputWatcher = null;
+    try { document.removeEventListener('pointerdown', handler, true); } catch (e1) {}
+    try { document.removeEventListener('keydown', handler, true); } catch (e2) {}
+    try { document.removeEventListener('input', handler, true); } catch (e3) {}
+  }
+
+  function resetProbeTabRestoreState() {
+    probeModeSwitched = false;
+    probeOrigTabRef = null;
+    probeOrigModeRef = 'chat';
+  }
+
+  function tryRestoreOrigModeTabSync() {
+    try {
+      if (probeModeSwitched) {
+        if (hasBlockingDialog()) {
+          pendingProbeRestoreAfterDialog = true;
+          pendingProbeRestoreMode = probeOrigModeRef;
+          pendingProbeRestoreTab = probeOrigTabRef;
+        } else {
+          var restoreTarget = null;
+          try {
+            var tabs = findModeTabs();
+            if (tabs && tabs.hasTaskMode) {
+              restoreTarget = probeOrigModeRef === 'task' ? tabs.taskTab : tabs.chatTab;
+            }
+          } catch (eTabs) {}
+          if (!restoreTarget) restoreTarget = probeOrigTabRef;
+          if (restoreTarget && restoreTarget.isConnected) {
+            try { safeClick(restoreTarget); } catch (eClick) {}
+          }
+        }
+      }
+    } catch (eOuter) {}
+    resetProbeTabRestoreState();
+  }
+
   /**
-   * Aborts any in-flight offscreen dual-mode probe immediately WITHOUT clicking restoreTab,
-   * so user-initiated mode/model switches or Quick-Ask submit handoffs are never overwritten.
+   * Aborts any in-flight offscreen dual-mode probe immediately; restores the original
+   * mode tab when restoreIfSwitched === true (deferring until any blocking dialog closes).
    */
-  window.__geminiAbortModelProbe = function () {
+  window.__geminiAbortModelProbe = function (restoreIfSwitched) {
     modelProbeRunToken++;
+    clearModelProbeUserInputWatchers();
+    if (restoreIfSwitched === true && probeModeSwitched) {
+      tryRestoreOrigModeTabSync();
+    } else {
+      resetProbeTabRestoreState();
+    }
     if (modelCatalogProbing) {
       modelCatalogProbing = false;
       setModelSwitchingVisualMask('probe', false);
+      try { closeOpenModelMenu(); } catch (e) {}
     }
   };
 
@@ -3559,11 +3996,24 @@
    * Silently probes Gemini's live dual-mode (Chat + Task) model & thinking-level catalogs
    * ONLY inside the offscreen headless WebViewPrewarmer (invisible, zero-animation).
    */
-  window.__geminiProbeModelCatalog = function (silentOffscreen) {
+  window.__geminiProbeModelCatalog = function (silentOffscreen, opts) {
     if (silentOffscreen !== true) return;
-    if (modelCatalogProbing || modelSwitchInFlight || modelSwitchRunToken > 0 || hasBlockingDialog()) return;
+    var probeOpts = (opts && typeof opts === 'object') ? opts : {};
+    var forceProbe = probeOpts.force === true;
+    var allowCrossTab = probeOpts.allowCrossTab !== false;
+    var abortOnUserInput = probeOpts.abortOnUserInput === true;
+    if (modelCatalogProbing) return;
+    if (modelSwitchInFlight || hasBlockingDialog() || (!forceProbe && modelSwitchRunToken > 0)) {
+      try {
+        reportModelCatalog({ source: 'offscreen_probe', probeComplete: true, restored: true }, true);
+      } catch (eEarly) {}
+      return;
+    }
+    clearModelProbeUserInputWatchers();
     var myProbeTok = ++modelProbeRunToken;
     modelCatalogProbing = true;
+    resetProbeTabRestoreState();
+    if (abortOnUserInput) installModelProbeUserInputWatchers();
     setModelSwitchingVisualMask('probe', true, 10500);
     var startedAt = Date.now();
     var startPath = location.pathname || '';
@@ -3580,23 +4030,35 @@
     function finishProbe(publish) {
       if (finished) return;
       finished = true;
-      if (myProbeTok === modelProbeRunToken) {
-        try { closeOpenModelMenu(); } catch (e) {}
-        modelCatalogProbing = false;
-        setModelSwitchingVisualMask('probe', false);
+      if (myProbeTok !== modelProbeRunToken) return;
+      clearModelProbeUserInputWatchers();
+      try { closeOpenModelMenu(); } catch (e) {}
+      var wasRestored = !probeModeSwitched;
+      if (probeModeSwitched) {
+        tryRestoreOrigModeTabSync();
       }
+      modelCatalogProbing = false;
+      setModelSwitchingVisualMask('probe', false);
+      var finalPayload;
       if (publish !== false && (chatCatalog || taskCatalog)) {
-        var finalPayload = {
+        finalPayload = {
           source: 'offscreen_probe',
-          hasTaskMode: !!tabsSnap.hasTaskMode,
+          probeComplete: true,
+          restored: wasRestored,
           mode: origMode,
           chatTabLabel: tabsSnap.chatLabel,
           taskTabLabel: tabsSnap.taskLabel,
         };
+        if (tabsSnap.hasTaskMode || (Date.now() - routeEnteredAt >= 1500)) {
+          finalPayload.hasTaskMode = !!tabsSnap.hasTaskMode;
+        }
         if (chatCatalog) finalPayload.chatCatalog = chatCatalog;
         if (taskCatalog) finalPayload.taskCatalog = taskCatalog;
-        reportModelCatalog(finalPayload, true);
+      } else {
+        // Always release WebViewPrewarmer's probe mutex even on internal abort or empty discovery.
+        finalPayload = { source: 'offscreen_probe', probeComplete: true, restored: wasRestored };
       }
+      reportModelCatalog(finalPayload, true);
     }
     // Hard safety cap matching probe mask TTL so an offscreen dual-mode probe never leaks menus or mask.
     setTimeout(function () { finishProbe(true); }, 10000);
@@ -3605,17 +4067,77 @@
       var deadline = Date.now() + maxMs;
       function tick() {
         if (isAborted()) { finishProbe(false); return; }
-        var sel = targetTab && targetTab.getAttribute && targetTab.getAttribute('aria-selected') === 'true';
+        var sel = isModeTabSelected(targetTab);
         if (sel || Date.now() >= deadline) {
           setTimeout(function () {
             if (isAborted()) { finishProbe(false); return; }
-            cb();
+            var finalSel = isModeTabSelected(targetTab);
+            cb(!!finalSel);
           }, 120);
           return;
         }
         setTimeout(tick, 30);
       }
       setTimeout(tick, 30);
+    }
+
+    function composerDockHasAttachmentsForProbe() {
+      function isHistoryNode(el) {
+        return !!(el && el.closest && el.closest('user-query, model-response, .conversation-container, header, nav, mat-sidenav'));
+      }
+      var scope = null;
+      try {
+        scope = document.querySelector('input-area-v2, .input-area, [data-gemini-ios-composer="1"]');
+      } catch (e0) { scope = null; }
+      if (!scope || !scope.isConnected) {
+        if (markedDock && markedDock.isConnected) scope = markedDock;
+        else if (markedComposer && markedComposer.isConnected) scope = markedComposer.parentElement || markedComposer;
+      }
+      var root = scope || document;
+      var sel = 'img[src^="blob:"], img[src^="data:"], ' +
+        'button[aria-label*="移除"], button[aria-label*="删除"], button[aria-label*="Remove"], button[aria-label*="Delete"], ' +
+        'file-preview, file-preview-container, uploader-file-preview, uploader-file-preview-container, xap-file-preview, ' +
+        '[data-test-id*="file-preview"], [data-test-id*="image-preview"], [data-test-id*="attachment"], ' +
+        '[class*="file-preview"], [class*="upload-preview"]';
+      var nodes = root.querySelectorAll(sel);
+      for (var i = 0; i < nodes.length; i++) {
+        var n = nodes[i];
+        if (!n || isHistoryNode(n)) continue;
+        var r = n.getBoundingClientRect();
+        if (r.width >= 8 && r.height >= 8) return true;
+      }
+      var globalNodes = document.querySelectorAll(
+        'img[src^="blob:"], img[src^="data:"], ' +
+        'uploader-file-preview, uploader-file-preview-container, file-preview, file-preview-container, xap-file-preview, ' +
+        '[data-test-id*="file-preview"], [data-test-id*="image-preview"], [class*="file-preview"], [class*="upload-preview"]'
+      );
+      for (var k = 0; k < globalNodes.length; k++) {
+        var gn = globalNodes[k];
+        if (!gn || isHistoryNode(gn)) continue;
+        var gr = gn.getBoundingClientRect();
+        if (gr.width >= 8 && gr.height >= 8) return true;
+      }
+      return false;
+    }
+
+    function canSafelySwitchModeTab() {
+      if (allowCrossTab === false) return false;
+      try {
+        if (/^\/(?:u\/\d+\/)?(?:app|gem\/[^/]+)\/[^/]+/i.test(location.pathname || '') || isConversationPage()) return false;
+      } catch (ePath) { return false; }
+      try {
+        var editor = findComposerEditor();
+        if (!editor) return false;
+        var rawText = (typeof editor.innerText === 'string' ? editor.innerText : '') ||
+          (typeof editor.textContent === 'string' ? editor.textContent : '') || '';
+        if (!rawText && typeof editor.value === 'string') rawText = editor.value;
+        var cleaned = rawText.replace(/[\u200B-\u200D\u2060\uFEFF\u00A0\s]/g, '');
+        if (cleaned.length > 0) return false;
+      } catch (eEditor) { return false; }
+      try {
+        if (composerDockHasAttachmentsForProbe()) return false;
+      } catch (eAttach) { return false; }
+      return true;
     }
 
     function probeCurrentModeMenu(modeName, onDone) {
@@ -3729,15 +4251,38 @@
           return;
         }
         tabsSnap = liveTabs;
+        if (!canSafelySwitchModeTab()) {
+          finishProbe(true);
+          return;
+        }
+        // Progressive first-mode report ONLY when we are actually about to cross tabs.
+        // probeComplete:false keeps WebViewPrewarmer's catalogProbeInFlight mutex held.
+        if (firstObj && firstObj.models && firstObj.models.length > 0) {
+          var firstPayload = {
+            source: 'offscreen_probe',
+            probeComplete: false,
+            hasTaskMode: !!tabsSnap.hasTaskMode,
+            mode: origMode,
+            chatTabLabel: tabsSnap.chatLabel,
+            taskTabLabel: tabsSnap.taskLabel,
+          };
+          if (origMode === 'task') firstPayload.taskCatalog = firstObj;
+          else firstPayload.chatCatalog = firstObj;
+          reportModelCatalog(firstPayload, true);
+        }
         var otherMode = origMode === 'task' ? 'chat' : 'task';
         var otherTab = otherMode === 'task' ? liveTabs.taskTab : liveTabs.chatTab;
         var origTab = origMode === 'task' ? liveTabs.taskTab : liveTabs.chatTab;
         // Let the first menu finish unmounting before switching to the second tab.
         setTimeout(function () {
           if (isAborted()) { finishProbe(false); return; }
+          probeModeSwitched = true;
+          probeOrigTabRef = origTab;
+          probeOrigModeRef = origMode;
           safeClick(otherTab);
-          waitModeActive(otherTab, 1200, function () {
+          waitModeActive(otherTab, 1200, function (ok) {
             if (isAborted()) { finishProbe(false); return; }
+            if (!ok) { finishProbe(true); return; }
             probeCurrentModeMenu(otherMode, function (secondObj) {
               if (isAborted()) { finishProbe(false); return; }
               if (otherMode === 'task') taskCatalog = secondObj;
@@ -3747,7 +4292,10 @@
                 var restoreTabs = findModeTabs();
                 var restoreTab = origMode === 'task' ? (restoreTabs.taskTab || origTab) : (restoreTabs.chatTab || origTab);
                 safeClick(restoreTab);
-                waitModeActive(restoreTab, 800, function () { finishProbe(true); });
+                waitModeActive(restoreTab, 800, function (restoredOk) {
+                  if (restoredOk === true) resetProbeTabRestoreState();
+                  finishProbe(true);
+                });
               }, 90);
             });
           });
@@ -4186,7 +4734,43 @@
     try { syncAmbientClasses(isChat); } catch (e) {}
     try { syncMcpChip(isChat, true); } catch (e) {}
     try { reportChatMeta(isChat); } catch (e) {}
-    try { syncPassiveModelState(); } catch (e) {}
+    var didDeferredRestore = false;
+    if (pendingProbeRestoreAfterDialog) {
+      try {
+        if (!hasBlockingDialog()) {
+          var restoreMode = pendingProbeRestoreMode;
+          var restoreTab = pendingProbeRestoreTab;
+          pendingProbeRestoreAfterDialog = false;
+          pendingProbeRestoreTab = null;
+          var restoreTarget = null;
+          try {
+            var curTabs = findModeTabs();
+            if (curTabs && curTabs.hasTaskMode) {
+              restoreTarget = restoreMode === 'task' ? curTabs.taskTab : curTabs.chatTab;
+            }
+          } catch (eRestoreTabs) {}
+          if (!restoreTarget) restoreTarget = restoreTab;
+          if (restoreTarget && restoreTarget.isConnected && !isModeTabSelected(restoreTarget)) {
+            try {
+              safeClick(restoreTarget);
+              didDeferredRestore = true;
+            } catch (eRestoreClick) {}
+          }
+        }
+      } catch (ePendingRestore) {}
+    }
+    if (pendingMenuCloseAfterDialog) {
+      try {
+        if (!hasBlockingDialog()) {
+          pendingMenuCloseAfterDialog = false;
+          closeOpenModelMenu();
+        }
+      } catch (ePendingMenu) {}
+    }
+    if (!didDeferredRestore) {
+      try { syncPassiveModelState(); } catch (e) {}
+    }
+    try { maybeAutoAllowMcpCard(); } catch (e) {}
   }
 
   var MIN_PASS_INTERVAL_MS = 350;
@@ -4262,6 +4846,27 @@
     });
     observer.observe(root, { childList: true, subtree: true });
   }
+
+  function clearPendingMenuCloseAfterDialogOnTrustedInput(ev) {
+    try {
+      if (!ev || ev.isTrusted !== true) return;
+      if (!pendingMenuCloseAfterDialog && !pendingProbeRestoreAfterDialog) return;
+      if (hasBlockingDialog()) return;
+      if (pendingMenuCloseAfterDialog) pendingMenuCloseAfterDialog = false;
+      if (pendingProbeRestoreAfterDialog) {
+        var tabEl = ev.target && ev.target.closest ? ev.target.closest('[role="tab"]') : null;
+        if (tabEl) {
+          var tabs = findModeTabs();
+          if (tabs && (tabEl === tabs.chatTab || tabEl === tabs.taskTab)) {
+            pendingProbeRestoreAfterDialog = false;
+            pendingProbeRestoreTab = null;
+          }
+        }
+      }
+    } catch (e) {}
+  }
+  document.addEventListener('pointerdown', clearPendingMenuCloseAfterDialogOnTrustedInput, true);
+  document.addEventListener('keydown', clearPendingMenuCloseAfterDialogOnTrustedInput, true);
 
   // Event listeners (all scroll/touch listeners passive for zero input latency!)
   document.addEventListener('focusin', function (ev) {

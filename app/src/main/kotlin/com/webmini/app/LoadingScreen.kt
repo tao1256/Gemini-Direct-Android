@@ -175,6 +175,11 @@ internal class LoadingScreen(private val activity: MainActivity) {
         exitAnimator?.cancel()
         overlay.animate().cancel()
 
+        if (!activity.isForeground) {
+            finishHideCleanup()
+            return
+        }
+
         if (activity.isEffectivePowerSaver()) {
             overlay.animate()
                 .alpha(0f)

@@ -101,8 +101,10 @@ class MainActivity : Activity() {
     private var lastSyncedActive: Boolean? = null
     private var lastSyncedMcpChip: Boolean? = null
     private var lastSyncedMcpName: String? = null
+    private var lastSyncedMcpAutoAllow: Boolean? = null
     private var adoptedContextWrapper: android.content.MutableContextWrapper? = null
     private var adoptedBridge: DelegatingWebAppBridge? = null
+    internal var mainBridge: WebAppBridge? = null
     private var pendingQuickAskText: String? = null
     private var pendingQuickAskMountMcp = false
     private var pendingQuickAskAutoFocus = false
@@ -122,6 +124,23 @@ class MainActivity : Activity() {
     private var clashAutoStartGraceUntilMs = 0L
     private var lastPauseCookieFlushMs = 0L
     private var domHealthReloadScheduled = false
+    private var initialCatalogProbeScheduled = false
+    private var initialCatalogProbeRunnable: Runnable? = null
+    private var bgProbeRepauseRunnable: Runnable? = null
+    private var bgLifecycleEpoch = 0L
+    private var bgWatchUntilMs = 0L
+    private var mainCatalogProbeActive = false
+    private var pendingBgProbeAfterReload = false
+
+    private fun hasPendingQuickAsk(): Boolean =
+        pendingQuickAskText != null ||
+            pendingQuickAskMountMcp ||
+            pendingQuickAskAutoFocus ||
+            pendingQuickAskAutoSend ||
+            pendingQuickAskAction != null ||
+            pendingQuickAskAttachReady ||
+            pendingQuickAskAttachLoading ||
+            pendingQuickAskPreuploadedCount > 0
 
     internal fun isWaitingForAutoClash(): Boolean =
         pendingAutoClashUrl != null || SystemClock.elapsedRealtime() < clashAutoStartGraceUntilMs
@@ -214,7 +233,9 @@ class MainActivity : Activity() {
                     ViewGroup.LayoutParams.MATCH_PARENT,
                 )
             }
-            adoptedHandle.bridge.delegate = WebAppBridge(this, webView)
+            val adoptedMainBridge = WebAppBridge(this, webView)
+            adoptedHandle.bridge.delegate = adoptedMainBridge
+            mainBridge = adoptedMainBridge
             container.addView(webView, 0)
         } else {
             WebViewPrewarmer.releaseUnused("cold-non-adopted")
@@ -528,9 +549,11 @@ class MainActivity : Activity() {
         if (consumeQuickAskIntent(intent)) {
             val view = webViewOrNull
             if (view != null) {
-                val cur = (view.url ?: "").substringBefore('?').trimEnd('/')
-                val home = SiteConfig.HOME_URL.trimEnd('/')
-                val alreadyOnHome = cur == home || cur == "$home/app"
+                val cleanCur = (view.url ?: "").substringBefore('#').substringBefore('?').trimEnd('/')
+                val alreadyOnHome = Regex(
+                    "^https://${Regex.escape(SiteConfig.HOME_HOST)}(?:/u/\\d+)?(?:/app)?$",
+                    RegexOption.IGNORE_CASE,
+                ).matches(cleanCur)
                 if (EmbeddedProxyManager.shouldUseEmbedded(this)) {
                     ensureProxyReadyThen(fallbackUrlForAutoClash = SiteConfig.HOME_URL) {
                         if (initialLoadComplete && !webClients.mainFrameLoadFailed && alreadyOnHome) {
@@ -576,12 +599,14 @@ class MainActivity : Activity() {
         }
         if (consumeNewChatAction(intent)) {
             ensureProxyReadyThen(fallbackUrlForAutoClash = SiteConfig.HOME_URL) {
+                webClients.dismissOfflineDialog()
                 webViewOrNull?.loadSiteUrl(SiteConfig.HOME_URL)
             }
             return
         }
         consumeOpenChatUrl(intent)?.let { chatUrl ->
             ensureProxyReadyThen(fallbackUrlForAutoClash = chatUrl) {
+                webClients.dismissOfflineDialog()
                 webViewOrNull?.loadSiteUrl(chatUrl)
             }
             return
@@ -592,6 +617,8 @@ class MainActivity : Activity() {
     }
 
     private fun reloadWithSplash(view: WebView, url: String) {
+        webClients.dismissOfflineDialog()
+        mainCatalogProbeActive = false
         if (pendingQuickAskPreuploadedCount > 0 && pendingQuickAskFallbackAttachUris.isNotEmpty()) {
             val fallbackUris = pendingQuickAskFallbackAttachUris
             pendingQuickAskPreuploadedCount = 0
@@ -623,6 +650,7 @@ class MainActivity : Activity() {
      * pending text & staged attachments intact so `onPageFinished` delivers them cleanly.
      */
     internal fun dispatchPendingQuickAskIfHealthy(view: WebView) {
+        if (!isForeground) return
         if (pendingQuickAskAttachLoading) return
         if (!initialLoadComplete || webClients.mainFrameLoadFailed || pendingAutoClashUrl != null) return
         checkAppRootHealthy(view) { healthy ->
@@ -835,6 +863,8 @@ class MainActivity : Activity() {
         if (isFinishing || isDestroyed) return
         if (!isHomeOriginUrl(view.url)) return
 
+        val hadActiveProbe = mainCatalogProbeActive
+        mainCatalogProbeActive = false
         pendingQuickAskText = null
         pendingQuickAskMountMcp = false
         pendingQuickAskAutoFocus = false
@@ -852,20 +882,30 @@ class MainActivity : Activity() {
 
         if (widgetAction != null) {
             val jsAction = JSONObject.quote(widgetAction)
+            val abortProbeJs = if (hadActiveProbe) {
+                "try{window.__geminiAbortModelProbe&&window.__geminiAbortModelProbe(true);}catch(e){}"
+            } else {
+                ""
+            }
             view.evaluateJavascript(
-                "try{window.__geminiTriggerComposerAction&&window.__geminiTriggerComposerAction($jsAction)}catch(e){}",
+                "${abortProbeJs}try{window.__geminiTriggerComposerAction&&window.__geminiTriggerComposerAction($jsAction)}catch(e){}",
                 null,
             )
             return
         }
 
+        val effectiveTargetMode = if (targetMode.isNullOrEmpty() && hadActiveProbe) {
+            ModelCatalogStore.load(this).let { if (it.hasTaskMode) it.currentMode else ModelCatalog.MODE_CHAT }
+        } else {
+            targetMode
+        }
         val jsText = JSONObject.quote(text ?: "")
         val jsMount = if (mountMcp) "true" else "false"
         val jsFocus = if (autoFocus) "true" else "false"
         val jsSend = if (autoSend) "true" else "false"
         val jsTargetModel = JSONObject.quote(targetModel ?: "")
         val jsTargetThinking = JSONObject.quote(targetThinking ?: "")
-        val jsTargetMode = JSONObject.quote(targetMode ?: "")
+        val jsTargetMode = JSONObject.quote(effectiveTargetMode ?: "")
 
         if (hasAttach) {
             share.pumpOverlayFilesToWebView { pumped ->
@@ -1017,6 +1057,7 @@ class MainActivity : Activity() {
 
     private fun finalizeBackgroundPause() {
         mainHandler.removeCallbacks(pauseFallbackRunnable)
+        bgWatchUntilMs = 0L
         if (isForeground || isDestroyed) return
         if (!isWebViewPaused) {
             isWebViewPaused = true
@@ -1032,6 +1073,13 @@ class MainActivity : Activity() {
     override fun onStart() {
         super.onStart()
         isForeground = true
+        bgLifecycleEpoch++
+        bgWatchUntilMs = 0L
+        if (pendingBgProbeAfterReload) {
+            pendingBgProbeAfterReload = false
+            initialCatalogProbeRunnable?.let { mainHandler.removeCallbacks(it) }
+            initialCatalogProbeRunnable = null
+        }
         // Defer non-critical Binder IPC (notifications & widget sync) until after the first UI frame draws.
         Looper.myQueue().addIdleHandler {
             if (!isFinishing && !isDestroyed && isForeground) {
@@ -1044,14 +1092,20 @@ class MainActivity : Activity() {
         }
         mainHandler.removeCallbacks(pauseFallbackRunnable)
         mainHandler.removeCallbacks(pauseTimersRunnable)
+        bgProbeRepauseRunnable?.let { mainHandler.removeCallbacks(it) }
+        bgProbeRepauseRunnable = null
 
         val resumeWebViewAndTimers = {
             if (!isFinishing && !isDestroyed && isForeground) {
+                try {
+                    popups.resumeAll()
+                } catch (t: Throwable) {
+                    Log.w(TAG, "onStart popups resume failed", t)
+                }
                 if (isWebViewPaused) {
                     isWebViewPaused = false
                     try {
                         webViewOrNull?.onResume()
-                        popups.resumeAll()
                     } catch (t: Throwable) {
                         Log.w(TAG, "onStart webView resume failed", t)
                     }
@@ -1075,6 +1129,19 @@ class MainActivity : Activity() {
                     } else if (initialLoadComplete) {
                         verifyDomHealthOrReload(view, delayMs = 400L)
                     }
+                }
+                if (mainCatalogProbeActive && !hasPendingQuickAsk()) {
+                    mainCatalogProbeActive = false
+                    webViewOrNull?.evaluateJavascript(
+                        "try{window.__geminiAbortModelProbe&&window.__geminiAbortModelProbe(true);}catch(e){}",
+                        null,
+                    )
+                }
+                if (webClients.mainFrameLoadFailed &&
+                    !hasPendingQuickAsk() &&
+                    !appPrefs.getBoolean(PREF_PENDING_RELOAD, false)
+                ) {
+                    webClients.showOfflineDialog()
                 }
             }
         }
@@ -1114,6 +1181,7 @@ class MainActivity : Activity() {
     override fun onStop() {
         super.onStop()
         isForeground = false
+        val stopEpoch = ++bgLifecycleEpoch
         // Leaving the app invalidates pending shared files so they can never
         // silently hijack a later file-picker invocation — EXCEPT during an active
         // auto-Clash startup / Quick-Ask overlay handoff (ExternalControlActivity briefly covers us).
@@ -1144,9 +1212,10 @@ class MainActivity : Activity() {
                     "window.__geminiSetActive&&window.__geminiSetActive(false);false"
                 }
                 view.evaluateJavascript(script) { raw ->
-                    if (isForeground || isDestroyed) return@evaluateJavascript
+                    if (isForeground || isDestroyed || stopEpoch != bgLifecycleEpoch) return@evaluateJavascript
                     if (allowBgWatch && raw == "true") {
                         // Gemini is actively streaming a reply: keep watching up to 25s for completion/MCP prompt, then freeze.
+                        bgWatchUntilMs = SystemClock.elapsedRealtime() + BACKGROUND_WATCH_MAX_MS
                         mainHandler.removeCallbacks(pauseFallbackRunnable)
                         mainHandler.postDelayed(pauseFallbackRunnable, BACKGROUND_WATCH_MAX_MS)
                         mainHandler.removeCallbacks(pauseTimersRunnable)
@@ -1156,6 +1225,7 @@ class MainActivity : Activity() {
                         }
                     } else {
                         // Idle in background: freeze WebView immediately and pause JS timers in 2s for 0% standby CPU.
+                        bgWatchUntilMs = 0L
                         finalizeBackgroundPause()
                         mainHandler.removeCallbacks(pauseTimersRunnable)
                         mainHandler.postDelayed(pauseTimersRunnable, IDLE_BACKGROUND_FREEZE_DELAY_MS)
@@ -1176,11 +1246,274 @@ class MainActivity : Activity() {
     /** Called by [WebAppBridge.onBackgroundEvent] on the UI thread when a reply finishes or MCP prompt opens in background. */
     internal fun onBackgroundEventReceived(kind: String) {
         if (isForeground || isFinishing || isDestroyed) return
+        bgWatchUntilMs = 0L
+        bgProbeRepauseRunnable?.let { mainHandler.removeCallbacks(it) }
+        bgProbeRepauseRunnable = null
         LocalNotifier.notifyBackgroundEvent(this, kind)
         // Once notified, immediately pause WebView + timers to conserve battery.
         finalizeBackgroundPause()
         mainHandler.removeCallbacks(pauseTimersRunnable)
         pauseTimersRunnable.run()
+    }
+
+    /**
+     * Called when the main WebView finishes a Gemini-home page load (or adopts a pre-warmed page):
+     * hands a background failed-load recovery reload over to the silent catalog probe, otherwise
+     * runs the normal foreground first-launch probe scheduling.
+     */
+    internal fun onMainPageFinishedForCatalogProbe(view: WebView, url: String?) {
+        if (pendingBgProbeAfterReload && isHomeOriginUrl(url) && !webClients.mainFrameLoadFailed) {
+            pendingBgProbeAfterReload = false
+            initialCatalogProbeScheduled = false
+            initialCatalogProbeRunnable?.let { mainHandler.removeCallbacks(it) }
+            val task = Runnable {
+                initialCatalogProbeRunnable = null
+                if (!isFinishing && !isDestroyed && !hasPendingQuickAsk() &&
+                    isHomeOriginUrl(webViewOrNull?.url) && !webClients.mainFrameLoadFailed
+                ) {
+                    runSilentCatalogProbe(fromQuickAsk = true, force = true)
+                }
+            }
+            initialCatalogProbeRunnable = task
+            mainHandler.postDelayed(task, 650L)
+            return
+        }
+        scheduleInitialModelCatalogProbeIfNeeded(view, url)
+    }
+
+    /**
+     * Schedules a one-shot silent model-catalog probe ~1.2s after the Gemini home page finishes
+     * loading, ONLY when the persisted chat catalog is still empty (first launch / cleared data).
+     */
+    internal fun scheduleInitialModelCatalogProbeIfNeeded(view: WebView, url: String?) {
+        if (isFinishing || isDestroyed || initialCatalogProbeScheduled) return
+        if (!isHomeOriginUrl(url)) return
+        if (view !== webViewOrNull) return
+        if (ModelCatalogStore.load(this).chat.models.isNotEmpty()) return
+        initialCatalogProbeScheduled = true
+        initialCatalogProbeRunnable?.let { mainHandler.removeCallbacks(it) }
+        val task = Runnable {
+            initialCatalogProbeRunnable = null
+            if (isFinishing || isDestroyed) {
+                initialCatalogProbeScheduled = false
+                return@Runnable
+            }
+            if (!isForeground) {
+                initialCatalogProbeScheduled = false
+                return@Runnable
+            }
+            val live = webViewOrNull
+            if (live == null) {
+                initialCatalogProbeScheduled = false
+                return@Runnable
+            }
+            if (!isHomeOriginUrl(live.url)) {
+                initialCatalogProbeScheduled = false
+                return@Runnable
+            }
+            if (webClients.mainFrameLoadFailed) {
+                initialCatalogProbeScheduled = false
+                return@Runnable
+            }
+            if (ModelCatalogStore.load(this).chat.models.isNotEmpty()) {
+                initialCatalogProbeScheduled = false
+                return@Runnable
+            }
+            runSilentCatalogProbe(fromQuickAsk = false, force = false)
+        }
+        initialCatalogProbeRunnable = task
+        mainHandler.postDelayed(task, INITIAL_CATALOG_PROBE_DELAY_MS)
+    }
+
+    /** Called by [WebAppBridge.onModelCatalogSynced] when the offscreen probe reported completion. */
+    internal fun onMainCatalogProbeCompleted(restored: Boolean) {
+        mainCatalogProbeActive = false
+        if (!isForeground && !isFinishing && !isDestroyed && bgProbeRepauseRunnable != null && !pendingBgProbeAfterReload) {
+            val runnable = bgProbeRepauseRunnable ?: return
+            mainHandler.removeCallbacks(runnable)
+            val watchRem = (bgWatchUntilMs - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
+            val delayMs = if (watchRem > 0L) watchRem else if (restored) 300L else 800L
+            mainHandler.postDelayed(runnable, delayMs)
+        }
+    }
+
+    /**
+     * Safety net re-pause after a background failed-load recovery reload: cancels pending
+     * background freeze timers and schedules the background probe repause watchdog.
+     */
+    private fun scheduleBgRepauseFallback() {
+        mainHandler.removeCallbacks(pauseFallbackRunnable)
+        mainHandler.removeCallbacks(pauseTimersRunnable)
+        bgProbeRepauseRunnable?.let { mainHandler.removeCallbacks(it) }
+        val repause = Runnable {
+            bgProbeRepauseRunnable = null
+            if (!isForeground && !isFinishing && !isDestroyed) {
+                val live = webViewOrNull
+                if (live != null) {
+                    if (!isWebViewPaused) {
+                        isWebViewPaused = true
+                        try {
+                            live.onPause()
+                        } catch (t: Throwable) {
+                            Log.w(TAG, "bg reload recovery repause onPause failed", t)
+                        }
+                    }
+                    if (!timersPaused) {
+                        try {
+                            live.pauseTimers()
+                            timersPaused = true
+                        } catch (t: Throwable) {
+                            Log.w(TAG, "bg reload recovery repause pauseTimers failed", t)
+                        }
+                    }
+                }
+                mainCatalogProbeActive = false
+                bgWatchUntilMs = 0L
+                if (!com.webmini.app.webview.UpdateChecker.isDownloading() &&
+                    EmbeddedProxyManager.isRunning() &&
+                    !QuickAskOverlayActivity.isCurrentlyForeground
+                ) {
+                    EmbeddedProxyManager.scheduleIdleStop(EMBEDDED_IDLE_STOP_MS)
+                }
+            }
+        }
+        bgProbeRepauseRunnable = repause
+        val watchRem = (bgWatchUntilMs - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
+        mainHandler.postDelayed(repause, maxOf(BG_PROBE_REPAUSE_MS, watchRem))
+    }
+
+    /**
+     * Runs a silent offscreen model-catalog probe against the live main WebView.
+     * - Foreground (first-load auto-fill): probes without touching pause/timer state and aborts on real user input.
+     * - Background (widget request): safely wakes the paused WebView/timers and re-pauses after an 11.5s fallback
+     *   (removed in onStart() the moment the user returns to the foreground).
+     */
+    internal fun runSilentCatalogProbe(fromQuickAsk: Boolean, force: Boolean) {
+        if (isFinishing || isDestroyed) return
+        val view = webViewOrNull ?: return
+        if (!isHomeOriginUrl(view.url) || webClients.mainFrameLoadFailed) return
+        val forceJs = if (force || fromQuickAsk) "true" else "false"
+        if (isForeground) {
+            mainCatalogProbeActive = true
+            val abortJs = if (fromQuickAsk) "false" else "true"
+            try {
+                view.evaluateJavascript(
+                    "try{window.__geminiProbeModelCatalog&&window.__geminiProbeModelCatalog(true,{force:$forceJs,allowCrossTab:true,abortOnUserInput:$abortJs});}catch(e){}",
+                    null,
+                )
+            } catch (t: Throwable) {
+                mainCatalogProbeActive = false
+                Log.w(TAG, "fg catalog probe evaluateJavascript failed", t)
+            }
+            return
+        }
+
+        val scheduleBgRepause: () -> Unit = {
+            bgProbeRepauseRunnable?.let { mainHandler.removeCallbacks(it) }
+            val repause = Runnable {
+                bgProbeRepauseRunnable = null
+                if (!isForeground && !isFinishing && !isDestroyed) {
+                    val live = webViewOrNull
+                    if (live != null) {
+                        if (!isWebViewPaused) {
+                            isWebViewPaused = true
+                            try {
+                                live.onPause()
+                            } catch (t: Throwable) {
+                                Log.w(TAG, "bg catalog probe repause onPause failed", t)
+                            }
+                        }
+                        if (!timersPaused) {
+                            try {
+                                live.pauseTimers()
+                                timersPaused = true
+                            } catch (t: Throwable) {
+                                Log.w(TAG, "bg catalog probe repause pauseTimers failed", t)
+                            }
+                        }
+                    }
+                    mainCatalogProbeActive = false
+                    bgWatchUntilMs = 0L
+                    if (!com.webmini.app.webview.UpdateChecker.isDownloading() &&
+                        EmbeddedProxyManager.isRunning() &&
+                        !QuickAskOverlayActivity.isCurrentlyForeground
+                    ) {
+                        EmbeddedProxyManager.scheduleIdleStop(EMBEDDED_IDLE_STOP_MS)
+                    }
+                }
+            }
+            bgProbeRepauseRunnable = repause
+            val watchRem = (bgWatchUntilMs - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
+            mainHandler.postDelayed(repause, maxOf(BG_PROBE_REPAUSE_MS, watchRem))
+        }
+
+        val wakeAndProbe: () -> Unit = {
+            mainHandler.removeCallbacks(pauseFallbackRunnable)
+            mainHandler.removeCallbacks(pauseTimersRunnable)
+            bgProbeRepauseRunnable?.let { mainHandler.removeCallbacks(it) }
+            bgProbeRepauseRunnable = null
+            if (isWebViewPaused) {
+                try {
+                    view.onResume()
+                } catch (t: Throwable) {
+                    Log.w(TAG, "bg catalog probe webView resume failed", t)
+                }
+                isWebViewPaused = false
+            }
+            if (timersPaused) {
+                try {
+                    view.resumeTimers()
+                } catch (t: Throwable) {
+                    Log.w(TAG, "bg catalog probe resumeTimers failed", t)
+                }
+                timersPaused = false
+            }
+            mainCatalogProbeActive = true
+            try {
+                view.evaluateJavascript(
+                    "try{window.__geminiProbeModelCatalog&&window.__geminiProbeModelCatalog(true,{force:$forceJs,allowCrossTab:true,abortOnUserInput:false});}catch(e){}",
+                    null,
+                )
+            } catch (t: Throwable) {
+                mainCatalogProbeActive = false
+                Log.w(TAG, "bg catalog probe evaluateJavascript failed", t)
+            }
+        }
+
+        if (EmbeddedProxyManager.shouldUseEmbedded(this)) {
+            EmbeddedProxyManager.cancelIdleStop()
+            if (!EmbeddedProxyManager.isWebViewProxyBoundToCurrentPort()) {
+                val reqEpoch = ++bgLifecycleEpoch
+                EmbeddedProxyManager.ensureStarted(applicationContext, applyToWebView = true) { ok ->
+                    runOnUiThread {
+                        if (isFinishing || isDestroyed || isForeground || reqEpoch != bgLifecycleEpoch || view !== webViewOrNull) {
+                            return@runOnUiThread
+                        }
+                        if (!ok) {
+                            if (!com.webmini.app.webview.UpdateChecker.isDownloading() &&
+                                EmbeddedProxyManager.isRunning() &&
+                                !QuickAskOverlayActivity.isCurrentlyForeground
+                            ) {
+                                EmbeddedProxyManager.scheduleIdleStop(EMBEDDED_IDLE_STOP_MS)
+                            }
+                            return@runOnUiThread
+                        }
+                        try {
+                            wakeAndProbe()
+                        } finally {
+                            scheduleBgRepause()
+                        }
+                    }
+                }
+                return
+            }
+        }
+        bgLifecycleEpoch++
+        try {
+            wakeAndProbe()
+        } finally {
+            scheduleBgRepause()
+        }
     }
 
     override fun onTrimMemory(level: Int) {
@@ -1258,6 +1591,16 @@ class MainActivity : Activity() {
 
     /** Replaces a dead main WebView with a fresh one (renderer crash path). */
     internal fun recreateMainWebView() {
+        bgLifecycleEpoch++
+        initialCatalogProbeRunnable?.let { mainHandler.removeCallbacks(it) }
+        initialCatalogProbeRunnable = null
+        bgProbeRepauseRunnable?.let { mainHandler.removeCallbacks(it) }
+        bgProbeRepauseRunnable = null
+        bgWatchUntilMs = 0L
+        initialCatalogProbeScheduled = false
+        mainCatalogProbeActive = false
+        pendingBgProbeAfterReload = false
+        mainBridge = null
         val dead = webView
         adoptedBridge?.delegate = null
         adoptedBridge = null
@@ -1288,6 +1631,29 @@ class MainActivity : Activity() {
         }
         rootLayout.addView(webView, 0)
         setupMainWebView()
+        if (!isForeground) {
+            applyRendererPriority(foreground = false)
+            isWebViewPaused = true
+            try {
+                webView.onPause()
+            } catch (t: Throwable) {
+                Log.w(TAG, "recreateMainWebView onPause failed", t)
+            }
+            try {
+                popups.pauseAll()
+            } catch (t: Throwable) {
+                Log.w(TAG, "recreateMainWebView popups.pauseAll failed", t)
+            }
+            try {
+                webView.pauseTimers()
+            } catch (t: Throwable) {
+                Log.w(TAG, "recreateMainWebView pauseTimers failed", t)
+            }
+            timersPaused = true
+        } else {
+            isWebViewPaused = false
+            timersPaused = false
+        }
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -1338,7 +1704,9 @@ class MainActivity : Activity() {
         if (BuildConfig.EXPERIMENTAL) WebView.setWebContentsDebuggingEnabled(true)
 
         if (!skipJavascriptInterface) {
-            webView.addJavascriptInterface(WebAppBridge(this, webView), WebAppBridge.NAME)
+            val bridge = WebAppBridge(this, webView)
+            mainBridge = bridge
+            webView.addJavascriptInterface(bridge, WebAppBridge.NAME)
         }
     }
 
@@ -1450,15 +1818,17 @@ class MainActivity : Activity() {
         lastSyncedActive = null
         lastSyncedMcpChip = null
         lastSyncedMcpName = null
+        lastSyncedMcpAutoAllow = null
     }
 
-    /** Pushes ambient, power-saver, MCP chip/name, and foreground active state to the live WebView without reloading. */
+    /** Pushes ambient, power-saver, MCP chip/name/auto-allow, and foreground active state to the live WebView without reloading. */
     internal fun syncRuntimeStateToWebView(view: WebView, force: Boolean = false) {
         val ambient = isIosAmbientEnabled()
         val saver = isEffectivePowerSaver()
         val active = isForeground
         val mcpChip = isMcpChipEnabled()
         val mcpName = getMcpConnectorName()
+        val mcpAutoAllow = isMcpAutoAllowEnabled()
         val sb = StringBuilder()
         if (force || lastSyncedAmbient != ambient) {
             sb.append("window.__geminiSetAmbient&&window.__geminiSetAmbient(").append(ambient).append(");")
@@ -1479,6 +1849,10 @@ class MainActivity : Activity() {
         if (force || lastSyncedMcpName != mcpName) {
             sb.append("window.__geminiSetMcpName&&window.__geminiSetMcpName(").append(JSONObject.quote(mcpName)).append(");")
             lastSyncedMcpName = mcpName
+        }
+        if (force || lastSyncedMcpAutoAllow != mcpAutoAllow) {
+            sb.append("window.__geminiSetMcpAutoAllow&&window.__geminiSetMcpAutoAllow(").append(mcpAutoAllow).append(");")
+            lastSyncedMcpAutoAllow = mcpAutoAllow
         }
         if (sb.isEmpty()) return
         try {
@@ -1544,6 +1918,13 @@ class MainActivity : Activity() {
         activeInstance = WeakReference(this)
         lastAppliedBarDark = null
         applySystemBarColors()
+        if (mainCatalogProbeActive && !hasPendingQuickAsk()) {
+            mainCatalogProbeActive = false
+            webViewOrNull?.evaluateJavascript(
+                "try{window.__geminiAbortModelProbe&&window.__geminiAbortModelProbe(true);}catch(e){}",
+                null,
+            )
+        }
         webViewOrNull?.let { view ->
             // Settings changes apply immediately on return: page zoom & ambient toggle sync.
             view.applyPageZoomFromPrefs()
@@ -1670,6 +2051,13 @@ class MainActivity : Activity() {
             ClashAutoBridge.maybeStopOnTaskRemoved(this)
         }
         mainHandler.removeCallbacksAndMessages(null)
+        initialCatalogProbeRunnable = null
+        bgProbeRepauseRunnable = null
+        bgWatchUntilMs = 0L
+        initialCatalogProbeScheduled = false
+        mainCatalogProbeActive = false
+        pendingBgProbeAfterReload = false
+        mainBridge = null
         unregisterPowerSaveReceiver()
         resumeSnapshot?.releaseNow(permanent = true)
         pagePrint.release()
@@ -1740,6 +2128,8 @@ class MainActivity : Activity() {
         const val LAYOUT_DIAG_JS =
             "(function(){try{return window.__geminiUiDiag?window.__geminiUiDiag():" +
                 "'diag unavailable: '+location.href}catch(e){return 'diag error: '+e}})()"
+        const val BG_PROBE_REPAUSE_MS = 11_500L
+        const val INITIAL_CATALOG_PROBE_DELAY_MS = 1_200L
 
         @Volatile
         private var activeInstance: WeakReference<MainActivity>? = null
@@ -1754,6 +2144,86 @@ class MainActivity : Activity() {
         fun isCurrentlyForeground(): Boolean {
             val act = activeInstance?.get() ?: return false
             return !act.isFinishing && !act.isDestroyed && act.isForeground
+        }
+
+        /** True when the live MainActivity's main frame is showing a network error page. */
+        fun isMainFrameLoadFailed(): Boolean =
+            activeInstance?.get()?.let { !it.isFinishing && !it.isDestroyed && it.webClients.mainFrameLoadFailed } == true
+
+        /**
+         * Called from QuickAskOverlayActivity / WebViewPrewarmer while MainActivity is alive.
+         * Skips when the requested mode already has cached models (unless [force]), otherwise wakes
+         * the live WebView and schedules a silent catalog probe on the UI thread.
+         */
+        fun triggerBackgroundCatalogProbeIfNeeded(targetMode: String, force: Boolean = false): Boolean {
+            val act = activeInstance?.get() ?: return false
+            if (act.isFinishing || act.isDestroyed) return false
+            val cleanMode = ModelCatalogStore.sanitizeMode(targetMode).ifEmpty { ModelCatalog.MODE_CHAT }
+            act.runOnUiThread {
+                if (act.isFinishing || act.isDestroyed) return@runOnUiThread
+                val view = act.webViewOrNull ?: return@runOnUiThread
+                if (act.webClients.mainFrameLoadFailed) {
+                    if (!force || act.isWaitingForAutoClash()) return@runOnUiThread
+                    val reqEpoch = ++act.bgLifecycleEpoch
+                    val wakeAndReload: () -> Unit = {
+                        if (!act.isFinishing && !act.isDestroyed && reqEpoch == act.bgLifecycleEpoch) {
+                            val live = act.webViewOrNull
+                            if (live != null) {
+                                if (act.isWebViewPaused) {
+                                    try {
+                                        live.onResume()
+                                    } catch (t: Throwable) {
+                                        Log.w(TAG, "bg reload recovery onResume failed", t)
+                                    }
+                                    act.isWebViewPaused = false
+                                }
+                                if (act.timersPaused) {
+                                    try {
+                                        live.resumeTimers()
+                                    } catch (t: Throwable) {
+                                        Log.w(TAG, "bg reload recovery resumeTimers failed", t)
+                                    }
+                                    act.timersPaused = false
+                                }
+                                act.webClients.mainFrameLoadFailed = false
+                                act.webClients.dismissOfflineDialog()
+                                act.pendingBgProbeAfterReload = true
+                                if (!act.isForeground) {
+                                    act.scheduleBgRepauseFallback()
+                                }
+                                live.loadSiteUrl(SiteConfig.HOME_URL)
+                            }
+                        }
+                    }
+                    if (EmbeddedProxyManager.shouldUseEmbedded(act)) {
+                        EmbeddedProxyManager.cancelIdleStop()
+                        if (!EmbeddedProxyManager.isWebViewProxyBoundToCurrentPort()) {
+                            EmbeddedProxyManager.ensureStarted(act.applicationContext, applyToWebView = true) { ok ->
+                                act.runOnUiThread {
+                                    if (!act.isFinishing && !act.isDestroyed && reqEpoch == act.bgLifecycleEpoch) {
+                                        if (ok) {
+                                            wakeAndReload()
+                                        } else if (!act.isForeground &&
+                                            !QuickAskOverlayActivity.isCurrentlyForeground &&
+                                            !com.webmini.app.webview.UpdateChecker.isDownloading() &&
+                                            EmbeddedProxyManager.isRunning()
+                                        ) {
+                                            EmbeddedProxyManager.scheduleIdleStop(EMBEDDED_IDLE_STOP_MS)
+                                        }
+                                    }
+                                }
+                            }
+                            return@runOnUiThread
+                        }
+                    }
+                    wakeAndReload()
+                } else {
+                    if (!isHomeOriginUrl(view.url)) return@runOnUiThread
+                    if (!force && ModelCatalogStore.load(act).forMode(cleanMode).models.isNotEmpty()) return@runOnUiThread
+                    act.runSilentCatalogProbe(fromQuickAsk = true, force = force)
+                }
+            }
+            return true
         }
 
         /** Strict origin check (`https` + exact `HOME_HOST`), immune to prefix bypasses. */

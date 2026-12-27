@@ -32,6 +32,9 @@ import java.util.LinkedHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicLong
 
+/** Global Base64 reservation budget shared by queued/staged pre-uploads (prevents multi-file OOM). */
+private val totalReservedB64Chars = AtomicLong(0L)
+
 /**
  * Activity-free proxy for `window.AndroidBridge` registered BEFORE the pre-warmed WebView loads
  * `HOME_URL` (Chromium only injects `addJavascriptInterface` objects on subsequent page loads).
@@ -111,7 +114,7 @@ internal object WebViewPrewarmer {
     private const val TAG = SiteConfig.LOG_TAG
     private const val PICKER_SAFETY_TTL_MS = 300_000L
     private const val CANCEL_TTL_MS = 10_000L
-    private const val MAX_PREUPLOAD_BYTES = 20L * 1024 * 1024
+    private const val MAX_PREUPLOAD_BYTES = 16L * 1024 * 1024
     private const val MAX_QUEUED_B64_CHARS = 24 * 1024 * 1024
     private const val PREUPLOAD_CHUNK_CHARS = 196_608
     private const val INJECT_ACK_TIMEOUT_MS = 11_000L
@@ -123,7 +126,7 @@ internal object WebViewPrewarmer {
         val webView: WebView,
         val contextWrapper: MutableContextWrapper,
         val bridge: DelegatingWebAppBridge,
-        val proxyPortAtStart: Int = 0,
+        var proxyPortAtStart: Int = 0,
         var loadStarted: Boolean = false,
         var pageFinished: Boolean = false,
         var loadFailed: Boolean = false,
@@ -131,6 +134,8 @@ internal object WebViewPrewarmer {
         var pageEpoch: Long = 1L,
         var catalogProbeTriggered: Boolean = false,
         var catalogProbeInFlight: Boolean = false,
+        var catalogProbeEpoch: Long = 0L,
+        var pendingProbeAfterSwitch: Boolean = false,
         var pendingTargetMode: String = "",
         var pendingTargetModel: String = "",
         var pendingTargetThinking: String = "",
@@ -159,7 +164,15 @@ internal object WebViewPrewarmer {
         var stage: PreuploadStage = PreuploadStage.STAGING,
         var pageEpoch: Long = 0L,
         @Volatile var cancelled: Boolean = false,
-    )
+    ) {
+        val reservedB64Chars = AtomicLong(0L)
+
+        fun clearB64AndReleaseBudget() {
+            b64 = null
+            val n = reservedB64Chars.getAndSet(0L)
+            if (n > 0L) totalReservedB64Chars.addAndGet(-n)
+        }
+    }
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val preuploadExecutor = Executors.newFixedThreadPool(2) { r ->
@@ -180,6 +193,8 @@ internal object WebViewPrewarmer {
     private var queuedTargetMode: String = ""
     private var queuedTargetModel: String = ""
     private var queuedTargetThinking: String = ""
+    private var queuedProbeAfterSwitch: Boolean = false
+    private var pendingProbeForce: Boolean = false
     private var modelSwitchTimeoutRunnable: Runnable? = null
     private var catalogProbeTimeoutRunnable: Runnable? = null
 
@@ -203,8 +218,8 @@ internal object WebViewPrewarmer {
         val appCtx = context.applicationContext
         appContextRef = appCtx
         if (MainActivity.isAlive()) {
-            if (EmbeddedProxyManager.shouldUseEmbedded(appCtx)) {
-                EmbeddedProxyManager.ensureStarted(appCtx, applyToWebView = true)
+            if (ModelCatalogStore.load(appCtx).chat.models.isEmpty()) {
+                MainActivity.triggerBackgroundCatalogProbeIfNeeded(ModelCatalog.MODE_CHAT, force = false)
             }
             return
         }
@@ -230,6 +245,105 @@ internal object WebViewPrewarmer {
             val deferForClash = ClashAutoBridge.willAutoStart(appCtx)
             prewarmingInProgress = false
             createAndLoadOnMain(appCtx, myToken, shouldLoadHome = !deferForClash, proxyPort = 0)
+        }
+    }
+
+    /** True when the current prewarmed (headless) page failed its main-frame load. */
+    fun isPrewarmLoadFailed(): Boolean =
+        if (MainActivity.isAlive()) MainActivity.isMainFrameLoadFailed() else current?.loadFailed == true
+
+    /**
+     * Called from [QuickAskOverlayActivity] when the user opens the model menu / switches mode /
+     * taps retry. Ensures the model catalog probe actually runs (MainActivity alive in background
+     * OR headless prewarmer). Must be called on the main thread.
+     */
+    fun requestModelCatalogRefresh(context: Context, targetMode: String, force: Boolean = false) {
+        val appCtx = context.applicationContext
+        appContextRef = appCtx
+        if (MainActivity.isAlive()) {
+            MainActivity.triggerBackgroundCatalogProbeIfNeeded(targetMode, force = force)
+            return
+        }
+        if (current == null) {
+            if (prewarmingInProgress) {
+                if (force) pendingProbeForce = true
+                return
+            }
+            prewarmForQuickAsk(appCtx)
+        }
+        val handle = current
+        if (handle == null) {
+            if (prewarmingInProgress && force) pendingProbeForce = true
+            return
+        }
+        if (force && (handle.loadFailed || (handle.pageFinished && !isHomeOrigin(handle)) || (!handle.pageFinished && !handle.loadStarted))) {
+            clearCatalogProbeTimer()
+            clearModelSwitchTimer()
+            if (handle.dirtyPreupload) {
+                abortUnfinishedPreuploads()
+                handle.dirtyPreupload = false
+            }
+            handle.loadFailed = false
+            handle.pageFinished = false
+            handle.catalogProbeTriggered = false
+            handle.catalogProbeInFlight = false
+            handle.modelSwitchInFlight = false
+            clearAppliedSwitchState(handle)
+            pendingProbeForce = true
+            val needsProxyRebind = EmbeddedProxyManager.shouldUseEmbedded(appCtx) &&
+                !EmbeddedProxyManager.isWebViewProxyBoundToCurrentPort()
+            if (needsProxyRebind) {
+                EmbeddedProxyManager.ensureStarted(appCtx, applyToWebView = true) { ok ->
+                    if (current !== handle) return@ensureStarted
+                    if (ok) {
+                        handle.proxyPortAtStart = EmbeddedProxyManager.activePort
+                        handle.loadStarted = true
+                        handle.webView.loadUrl(SiteConfig.HOME_URL, SiteConfig.EXTRA_HEADERS)
+                    } else {
+                        handle.loadFailed = true
+                    }
+                }
+            } else {
+                handle.proxyPortAtStart = if (EmbeddedProxyManager.shouldUseEmbedded(appCtx)) EmbeddedProxyManager.activePort else 0
+                handle.loadStarted = true
+                handle.webView.loadUrl(SiteConfig.HOME_URL, SiteConfig.EXTRA_HEADERS)
+            }
+            return
+        }
+        if (force && handle.loadStarted && !handle.pageFinished && !handle.loadFailed) {
+            pendingProbeForce = true
+            return
+        }
+        if (handle.pageFinished && !handle.loadFailed && isHomeOrigin(handle) &&
+            !handle.catalogProbeInFlight && !handle.modelSwitchInFlight &&
+            activeInjectEntry == null && inFlightRemovals.isEmpty()
+        ) {
+            if (force || !handle.catalogProbeTriggered) {
+                handle.catalogProbeTriggered = true
+                handle.catalogProbeInFlight = true
+                handle.catalogProbeEpoch = handle.pageEpoch
+                clearCatalogProbeTimer()
+                val expectedEpoch = handle.pageEpoch
+                val probeTimeout = Runnable {
+                    if (current === handle && handle.pageEpoch == expectedEpoch) {
+                        handle.catalogProbeInFlight = false
+                        catalogProbeTimeoutRunnable = null
+                        pumpNextPreuploadOnMain()
+                    }
+                }
+                catalogProbeTimeoutRunnable = probeTimeout
+                mainHandler.postDelayed(probeTimeout, CATALOG_PROBE_TIMEOUT_MS)
+                val allowCrossTab = preuploads.isEmpty() && activeInjectEntry == null && inFlightRemovals.isEmpty()
+                val forceJs = if (force) "true" else "false"
+                val crossJs = if (allowCrossTab) "true" else "false"
+                Log.i(TAG, "WebViewPrewarmer: refreshing live Gemini model catalog (force=$force, crossTab=$allowCrossTab)")
+                handle.webView.evaluateJavascript(
+                    "try{if(window.__geminiProbeModelCatalog){window.__geminiProbeModelCatalog(true,{force:$forceJs,allowCrossTab:$crossJs,abortOnUserInput:false});}}catch(e){}",
+                    null,
+                )
+            }
+        } else if (force && handle.modelSwitchInFlight) {
+            handle.pendingProbeAfterSwitch = true
         }
     }
 
@@ -287,28 +401,26 @@ internal object WebViewPrewarmer {
 
         preuploadExecutor.execute {
             if (entry.cancelled) return@execute
+            var localCopyFile: File? = null
+            var optimizedImgRes: ImageCompressor.CompressedFile? = null
+            var optimizedVidRes: VideoCompressor.CompressedVideo? = null
+            var optimizedOffRes: OfficeCompressor.CompressedOffice? = null
             try {
                 val localCopy = copyUriForPreupload(appCtx, uri, stagedName, mime, entry)
+                localCopyFile = localCopy
                 if (localCopy == null || localCopy.length() <= 0L) {
-                    if (localCopy != null && localCopy.name == stagedName) runCatching { localCopy.delete() }
                     mainHandler.post { if (preuploads[key] === entry) preuploads.remove(key) }
                     return@execute
                 }
-                if (entry.cancelled) {
-                    if (localCopy.name == stagedName) runCatching { localCopy.delete() }
-                    return@execute
-                }
+                if (entry.cancelled) return@execute
                 val initialMime = if ('/' in mime && mime != "*/*" && mime != FileNames.DEFAULT_MIME) {
                     mime
                 } else {
                     FileNames.mimeForName(localCopy.name) ?: FileNames.DEFAULT_MIME
                 }
                 val optimizedImg = ImageCompressor.compressFileIfNeeded(appCtx, localCopy, stagedName, initialMime)
-                if (entry.cancelled) {
-                    if (localCopy.name == stagedName) runCatching { localCopy.delete() }
-                    if (optimizedImg.wasCompressed && optimizedImg.file != localCopy) runCatching { optimizedImg.file.delete() }
-                    return@execute
-                }
+                optimizedImgRes = optimizedImg
+                if (entry.cancelled) return@execute
                 val optimizedVid = if (!optimizedImg.wasCompressed && VideoCompressor.isCandidateVideo(optimizedImg.mime, stagedName)) {
                     VideoCompressor.compressFileIfNeeded(
                         context = appCtx,
@@ -321,18 +433,8 @@ internal object WebViewPrewarmer {
                 } else {
                     null
                 }
-                if (entry.cancelled) {
-                    if (localCopy.name == stagedName) runCatching { localCopy.delete() }
-                    if (optimizedImg.wasCompressed && optimizedImg.file != localCopy) runCatching { optimizedImg.file.delete() }
-                    if (optimizedVid?.wasCompressed == true) {
-                        runCatching {
-                            val p = optimizedVid.file.parentFile
-                            optimizedVid.file.delete()
-                            p?.delete()
-                        }
-                    }
-                    return@execute
-                }
+                optimizedVidRes = optimizedVid
+                if (entry.cancelled) return@execute
                 val optimizedOff = if (optimizedImg.wasCompressed || optimizedVid?.wasCompressed == true) {
                     null
                 } else {
@@ -340,19 +442,8 @@ internal object WebViewPrewarmer {
                         entry.cancelled
                     }
                 }
-                if (entry.cancelled) {
-                    if (localCopy.name == stagedName) runCatching { localCopy.delete() }
-                    if (optimizedImg.wasCompressed && optimizedImg.file != localCopy) runCatching { optimizedImg.file.delete() }
-                    if (optimizedVid?.wasCompressed == true) {
-                        runCatching {
-                            val p = optimizedVid.file.parentFile
-                            optimizedVid.file.delete()
-                            p?.delete()
-                        }
-                    }
-                    if (optimizedOff?.wasCompressed == true) runCatching { optimizedOff.file.delete() }
-                    return@execute
-                }
+                optimizedOffRes = optimizedOff
+                if (entry.cancelled) return@execute
                 val finalFile = optimizedVid?.takeIf { it.wasCompressed }?.file
                     ?: optimizedOff?.takeIf { it.wasCompressed }?.file
                     ?: optimizedImg.file
@@ -368,51 +459,49 @@ internal object WebViewPrewarmer {
                     runCatching { localCopy.delete() }
                 }
                 val finalLen = runCatching { finalFile.length() }.getOrDefault(0L)
-                val cleanupAllStaged = {
-                    if (localCopy.name == stagedName) runCatching { localCopy.delete() }
-                    if (optimizedImg.wasCompressed && optimizedImg.file != localCopy) runCatching { optimizedImg.file.delete() }
-                    if (optimizedVid?.wasCompressed == true) {
-                        runCatching {
-                            val parent = optimizedVid.file.parentFile
-                            optimizedVid.file.delete()
-                            parent?.delete()
-                        }
-                    }
-                    if (optimizedOff?.wasCompressed == true) {
-                        runCatching {
-                            val parent = optimizedOff.file.parentFile
-                            optimizedOff.file.delete()
-                            parent?.delete()
-                        }
-                    }
-                }
                 if (finalLen <= 0L || finalLen > MAX_PREUPLOAD_BYTES) {
-                    cleanupAllStaged()
                     mainHandler.post {
                         if (preuploads[key] === entry) preuploads.remove(key)
                     }
                     return@execute
                 }
-                // Serialize Base64 allocation across worker threads to prevent dual-thread peak heap OOM.
-                val b64 = synchronized(b64EncodeLock) {
+                // Reserve the memory budget BEFORE allocating Base64, serialized across worker threads
+                // to prevent dual-thread peak heap OOM.
+                val estChars = ((finalLen + 2L) / 3L) * 4L
+                var encodedB64: String? = null
+                var budgetSkipped = false
+                synchronized(b64EncodeLock) {
                     if (entry.cancelled) {
-                        cleanupAllStaged()
-                        return@execute
+                        // Post-encode cancellation check below releases any reservation.
+                    } else if (totalReservedB64Chars.get() + estChars > MAX_QUEUED_B64_CHARS) {
+                        budgetSkipped = true
+                    } else {
+                        totalReservedB64Chars.addAndGet(estChars)
+                        entry.reservedB64Chars.set(estChars)
+                        encodedB64 = Base64.encodeToString(finalFile.readBytes(), Base64.NO_WRAP)
                     }
-                    Base64.encodeToString(finalFile.readBytes(), Base64.NO_WRAP)
                 }
-                cleanupAllStaged()
-                if (entry.cancelled) return@execute
-                mainHandler.post {
-                    if (entry.cancelled || preuploads[key] !== entry) return@post
-                    // Enforce total in-memory Base64 budget across queued preuploads to prevent OOM on multi-file batches.
-                    var queuedChars = 0L
-                    for (other in preuploads.values) {
-                        queuedChars += (other.b64?.length ?: 0).toLong()
+                if (entry.cancelled || budgetSkipped) {
+                    entry.clearB64AndReleaseBudget()
+                    if (budgetSkipped && !entry.cancelled) {
+                        Log.w(TAG, "WebViewPrewarmer: skipping preupload #$key (est=$estChars chars) to stay within memory budget")
+                        mainHandler.post {
+                            if (preuploads[key] === entry) preuploads.remove(key)
+                        }
                     }
-                    if (queuedChars + b64.length > MAX_QUEUED_B64_CHARS) {
-                        Log.w(TAG, "WebViewPrewarmer: skipping preupload #$key to stay within memory budget")
-                        preuploads.remove(key)
+                    return@execute
+                }
+                if (encodedB64 == null) {
+                    entry.clearB64AndReleaseBudget()
+                    mainHandler.post {
+                        if (preuploads[key] === entry) preuploads.remove(key)
+                    }
+                    return@execute
+                }
+                val b64 = encodedB64
+                mainHandler.post {
+                    if (entry.cancelled || preuploads[key] !== entry) {
+                        entry.clearB64AndReleaseBudget()
                         return@post
                     }
                     entry.finalStagedName = finalName
@@ -424,8 +513,32 @@ internal object WebViewPrewarmer {
                 }
             } catch (t: Throwable) {
                 Log.w(TAG, "WebViewPrewarmer: staging preupload #$key failed", t)
+                entry.clearB64AndReleaseBudget()
                 mainHandler.post {
                     if (preuploads[key] === entry) preuploads.remove(key)
+                }
+            } finally {
+                val lc = localCopyFile
+                val img = optimizedImgRes
+                val vid = optimizedVidRes
+                val off = optimizedOffRes
+                if (lc != null && lc.name == stagedName) runCatching { lc.delete() }
+                if (img != null && img.wasCompressed && img.file != lc) runCatching { img.file.delete() }
+                if (vid != null && vid.wasCompressed) {
+                    val vf = vid.file
+                    runCatching {
+                        val parent = vf.parentFile
+                        vf.delete()
+                        parent?.delete()
+                    }
+                }
+                if (off != null && off.wasCompressed) {
+                    val of = off.file
+                    runCatching {
+                        val parent = of.parentFile
+                        of.delete()
+                        parent?.delete()
+                    }
                 }
             }
         }
@@ -440,7 +553,7 @@ internal object WebViewPrewarmer {
         if (key <= 0L) return
         val entry = preuploads.remove(key) ?: return
         entry.cancelled = true
-        entry.b64 = null
+        entry.clearB64AndReleaseBudget()
         Log.i(TAG, "WebViewPrewarmer: cancelling preupload #$key (stage=${entry.stage}, name=${entry.finalStagedName})")
 
         when (entry.stage) {
@@ -481,20 +594,30 @@ internal object WebViewPrewarmer {
         preuploads.clear()
         for (e in copy) {
             e.cancelled = true
-            e.b64 = null
+            e.clearB64AndReleaseBudget()
         }
         active?.let {
             it.cancelled = true
-            it.b64 = null
+            it.clearB64AndReleaseBudget()
         }
         activeInjectEntry = null
         val handle = current
         val touchedDom = copy.any { it.stage == PreuploadStage.INJECTED || it.stage == PreuploadStage.INJECTED_PENDING_ACK } ||
             active?.stage == PreuploadStage.INJECTED || active?.stage == PreuploadStage.INJECTED_PENDING_ACK
+        val hadPumping = copy.any { it.stage == PreuploadStage.PUMPING_CHUNKS } ||
+            active?.stage == PreuploadStage.PUMPING_CHUNKS
         if (handle != null && touchedDom) {
             // Reset headless page cleanly so reopening the widget within 10s can NEVER leak an old/pending image!
             resetDirtyPrewarmedPage(handle)
+        } else if (handle != null && hadPumping) {
+            handle.webView.evaluateJavascript("try{delete window.__webminiPreuploadBuffers;}catch(e){}", null)
         }
+    }
+
+    /** Resets the prewarmed page if launching MainActivity failed after pre-uploads were already injected. */
+    fun invalidateAfterFailedSubmit() {
+        val handle = current ?: return
+        resetDirtyPrewarmedPage(handle)
     }
 
     /**
@@ -553,7 +676,7 @@ internal object WebViewPrewarmer {
                 readyKeys.add(key)
             } else {
                 entry.cancelled = true
-                entry.b64 = null
+                entry.clearB64AndReleaseBudget()
             }
         }
         preuploads.clear()
@@ -574,7 +697,7 @@ internal object WebViewPrewarmer {
             } ?: return@post
             activeInjectEntry = null
             clearInjectAckTimer()
-            entry.b64 = null
+            entry.clearB64AndReleaseBudget()
             if (entry.cancelled) {
                 if (ok) {
                     handle.dirtyPreupload = true
@@ -633,6 +756,8 @@ internal object WebViewPrewarmer {
         queuedTargetMode = ""
         queuedTargetModel = ""
         queuedTargetThinking = ""
+        queuedProbeAfterSwitch = false
+        pendingProbeForce = false
         prewarmingInProgress = false
         val hasPendingRemovals = inFlightRemovals.isNotEmpty()
         val hasPendingInject = activeInjectEntry != null
@@ -692,13 +817,15 @@ internal object WebViewPrewarmer {
         queuedTargetMode = ""
         queuedTargetModel = ""
         queuedTargetThinking = ""
+        queuedProbeAfterSwitch = false
+        pendingProbeForce = false
         if (current != null || prewarmingInProgress) {
             scheduleRelease(CANCEL_TTL_MS)
         }
     }
 
     /** Immediately destroys any un-adopted prewarmed WebView and invalidates in-flight callbacks. */
-    fun releaseUnused(reason: String = "manual") {
+    fun releaseUnused(reason: String = "manual", deferDestroy: Boolean = false) {
         prewarmToken.incrementAndGet()
         mainHandler.removeCallbacks(releaseRunnable)
         clearModelSwitchTimer()
@@ -706,18 +833,33 @@ internal object WebViewPrewarmer {
         queuedTargetMode = ""
         queuedTargetModel = ""
         queuedTargetThinking = ""
+        queuedProbeAfterSwitch = false
+        pendingProbeForce = false
         prewarmingInProgress = false
         abortUnfinishedPreuploads()
         val handle = current ?: return
         current = null
         Log.i(TAG, "WebViewPrewarmer: releasing unused prewarmed WebView ($reason)")
-        try {
+        if (deferDestroy) {
+            // Renderer process is gone: NEVER touch the dead WebView synchronously. Drop references
+            // only, then stop/client/destroy on a later main-loop frame.
             handle.bridge.delegate = null
-            handle.webView.stopLoading()
-            handle.webView.webViewClient = WebViewClient()
-            handle.webView.destroy()
-        } catch (t: Throwable) {
-            Log.w(TAG, "WebViewPrewarmer destroy failed", t)
+            mainHandler.post {
+                runCatching {
+                    handle.webView.stopLoading()
+                    handle.webView.webViewClient = WebViewClient()
+                    handle.webView.destroy()
+                }.onFailure { Log.w(TAG, "WebViewPrewarmer destroy failed", it) }
+            }
+        } else {
+            try {
+                handle.bridge.delegate = null
+                handle.webView.stopLoading()
+                handle.webView.webViewClient = WebViewClient()
+                handle.webView.destroy()
+            } catch (t: Throwable) {
+                Log.w(TAG, "WebViewPrewarmer destroy failed", t)
+            }
         }
         if (reason == "idle-timeout" && !MainActivity.isCurrentlyForeground()) {
             EmbeddedProxyManager.stopNow(clearWebView = true)
@@ -756,7 +898,13 @@ internal object WebViewPrewarmer {
      * Records a user-selected model / thinking level from [QuickAskOverlayActivity] and
      * silently pre-switches the headless prewarmed WebView while the user finishes typing.
      */
-    fun requestModelSwitch(context: Context, targetMode: String, targetModel: String, targetThinking: String) {
+    fun requestModelSwitch(
+        context: Context,
+        targetMode: String,
+        targetModel: String,
+        targetThinking: String,
+        probeAfterSwitch: Boolean = false,
+    ) {
         val appCtx = context.applicationContext
         appContextRef = appCtx
         if (MainActivity.isAlive()) return
@@ -769,6 +917,7 @@ internal object WebViewPrewarmer {
             queuedTargetMode = cleanMode
             queuedTargetModel = cleanModel
             queuedTargetThinking = cleanThinking
+            if (probeAfterSwitch) queuedProbeAfterSwitch = true
             if (!prewarmingInProgress) {
                 prewarmForQuickAsk(appCtx)
             }
@@ -797,6 +946,7 @@ internal object WebViewPrewarmer {
                 handle.pendingTargetMode = cleanMode
                 handle.pendingTargetModel = cleanModel
                 handle.pendingTargetThinking = cleanThinking
+                if (probeAfterSwitch) handle.pendingProbeAfterSwitch = true
                 resetDirtyPrewarmedPage(handle)
                 return
             }
@@ -809,12 +959,13 @@ internal object WebViewPrewarmer {
         handle.pendingTargetMode = cleanMode
         handle.pendingTargetModel = cleanModel
         handle.pendingTargetThinking = cleanThinking
+        if (probeAfterSwitch) handle.pendingProbeAfterSwitch = true
         if (handle.catalogProbeInFlight) {
             clearCatalogProbeTimer()
             handle.catalogProbeInFlight = false
         }
         if (handle.pageFinished && !handle.loadFailed && isHomeOrigin(handle)) {
-            if (activeInjectEntry?.stage != PreuploadStage.PUMPING_CHUNKS && inFlightRemovals.isEmpty()) {
+            if (activeInjectEntry == null && inFlightRemovals.isEmpty()) {
                 dispatchPrewarmedModelSwitchOnMain(handle)
             }
         }
@@ -825,16 +976,24 @@ internal object WebViewPrewarmer {
         mainHandler.post {
             val handle = current ?: return@post
             if (handle.bridge !== callerBridge || !isHomeOrigin(handle)) return@post
-            if (handle.catalogProbeInFlight) {
+            val obj = runCatching { JSONObject(rawJson) }.getOrNull()
+            val isOffscreenProbeComplete = obj != null &&
+                obj.optString("source", "").equals("offscreen_probe", ignoreCase = true) &&
+                obj.optBoolean("probeComplete", false)
+            if (isOffscreenProbeComplete && handle.catalogProbeInFlight && handle.catalogProbeEpoch == handle.pageEpoch) {
                 clearCatalogProbeTimer()
                 handle.catalogProbeInFlight = false
-                pumpNextPreuploadOnMain()
+            }
+            if (isOffscreenProbeComplete && obj != null && !obj.optBoolean("restored", true)) {
+                // Probe failed to restore the original mode tab: force a clean reload before adopting.
+                handle.dirtyPreupload = true
             }
             val appCtx = appContextRef ?: handle.contextWrapper.applicationContext
             // Sync initial default mode accurately before any user pre-switch, but never let unsubmitted
             // offscreen pre-switches overwrite persisted currentMode.
             val allowModeUpdate = !hasPrewarmedSwitchState() && !handle.modelSwitchInFlight
             ModelCatalogStore.mergeFromJsJson(appCtx, rawJson, allowUpdateCurrentMode = allowModeUpdate)
+            pumpNextPreuploadOnMain()
         }
     }
 
@@ -875,15 +1034,26 @@ internal object WebViewPrewarmer {
                 !pendingMd.equals(handle.inFlightTargetMode, ignoreCase = true) ||
                     !pendingM.equals(handle.inFlightTargetModel, ignoreCase = true) ||
                     !pendingT.equals(handle.inFlightTargetThinking, ignoreCase = true)
-            if (changedSinceDispatch && activeInjectEntry?.stage != PreuploadStage.PUMPING_CHUNKS) {
+            if (changedSinceDispatch && activeInjectEntry == null && inFlightRemovals.isEmpty()) {
                 dispatchPrewarmedModelSwitchOnMain(handle)
+            }
+            if (!changedSinceDispatch) {
+                if (handle.pendingProbeAfterSwitch && !handle.modelSwitchInFlight &&
+                    activeInjectEntry == null && inFlightRemovals.isEmpty()
+                ) {
+                    handle.pendingProbeAfterSwitch = false
+                    val ctx = appContextRef ?: handle.contextWrapper.applicationContext
+                    requestModelCatalogRefresh(ctx, handle.appliedMode.ifEmpty { cleanMode }, force = true)
+                } else {
+                    pumpNextPreuploadOnMain()
+                }
             }
         }
     }
 
     private fun maybeDispatchPendingModelSwitchOnMain(handle: PrewarmedHandle) {
         if (current !== handle || handle.loadFailed || !handle.pageFinished || !isHomeOrigin(handle)) return
-        if (handle.modelSwitchInFlight || activeInjectEntry?.stage == PreuploadStage.PUMPING_CHUNKS) return
+        if (handle.modelSwitchInFlight || activeInjectEntry != null || inFlightRemovals.isNotEmpty()) return
         val wantMd = handle.pendingTargetMode
         val wantM = handle.pendingTargetModel
         val wantT = handle.pendingTargetThinking
@@ -899,7 +1069,12 @@ internal object WebViewPrewarmer {
 
     private fun dispatchPrewarmedModelSwitchOnMain(handle: PrewarmedHandle) {
         if (current !== handle || handle.loadFailed || !handle.pageFinished || !isHomeOrigin(handle)) return
+        if (activeInjectEntry != null || inFlightRemovals.isNotEmpty()) return
         if (handle.modelSwitchInFlight) return
+        if (handle.catalogProbeInFlight) {
+            clearCatalogProbeTimer()
+            handle.catalogProbeInFlight = false
+        }
         val wantMd = handle.pendingTargetMode
         val wantM = handle.pendingTargetModel
         val wantT = handle.pendingTargetThinking
@@ -923,8 +1098,16 @@ internal object WebViewPrewarmer {
                 val changed = !handle.pendingTargetMode.equals(handle.inFlightTargetMode, ignoreCase = true) ||
                     !handle.pendingTargetModel.equals(handle.inFlightTargetModel, ignoreCase = true) ||
                     !handle.pendingTargetThinking.equals(handle.inFlightTargetThinking, ignoreCase = true)
-                if (changed && activeInjectEntry?.stage != PreuploadStage.PUMPING_CHUNKS) {
+                if (changed && activeInjectEntry == null && inFlightRemovals.isEmpty()) {
                     dispatchPrewarmedModelSwitchOnMain(handle)
+                } else if (handle.pendingProbeAfterSwitch && !handle.modelSwitchInFlight &&
+                    activeInjectEntry == null && inFlightRemovals.isEmpty()
+                ) {
+                    handle.pendingProbeAfterSwitch = false
+                    val ctx = appContextRef ?: handle.contextWrapper.applicationContext
+                    requestModelCatalogRefresh(ctx, handle.appliedMode.ifEmpty { handle.pendingTargetMode }, force = true)
+                } else {
+                    pumpNextPreuploadOnMain()
                 }
             }
         }
@@ -939,13 +1122,14 @@ internal object WebViewPrewarmer {
         )
     }
 
-    private fun maybeProbeModelCatalogOnMain(handle: PrewarmedHandle, expectedEpoch: Long) {
+    private fun maybeProbeModelCatalogOnMain(handle: PrewarmedHandle, expectedEpoch: Long, force: Boolean = false) {
         mainHandler.postDelayed({
             if (current !== handle || handle.pageEpoch != expectedEpoch || handle.loadFailed || !handle.pageFinished || !isHomeOrigin(handle)) {
                 return@postDelayed
             }
             if (handle.pendingTargetMode.isNotEmpty() || handle.pendingTargetModel.isNotEmpty() || handle.pendingTargetThinking.isNotEmpty()) {
-                if (activeInjectEntry?.stage != PreuploadStage.PUMPING_CHUNKS) {
+                if (force) handle.pendingProbeAfterSwitch = true
+                if (activeInjectEntry == null && inFlightRemovals.isEmpty()) {
                     dispatchPrewarmedModelSwitchOnMain(handle)
                 }
                 return@postDelayed
@@ -957,6 +1141,7 @@ internal object WebViewPrewarmer {
             if (handle.catalogProbeTriggered || handle.modelSwitchInFlight) return@postDelayed
             handle.catalogProbeTriggered = true
             handle.catalogProbeInFlight = true
+            handle.catalogProbeEpoch = handle.pageEpoch
             clearCatalogProbeTimer()
             val probeTimeout = Runnable {
                 if (current === handle && handle.pageEpoch == expectedEpoch) {
@@ -967,9 +1152,10 @@ internal object WebViewPrewarmer {
             }
             catalogProbeTimeoutRunnable = probeTimeout
             mainHandler.postDelayed(probeTimeout, CATALOG_PROBE_TIMEOUT_MS)
-            Log.i(TAG, "WebViewPrewarmer: probing live Gemini model & thinking catalog offscreen")
+            val forceJs = if (force) "true" else "false"
+            Log.i(TAG, "WebViewPrewarmer: probing live Gemini model & thinking catalog offscreen (force=$force)")
             handle.webView.evaluateJavascript(
-                "try{if(window.__geminiProbeModelCatalog){window.__geminiProbeModelCatalog(true);}}catch(e){}",
+                "try{if(window.__geminiProbeModelCatalog){window.__geminiProbeModelCatalog(true,{force:$forceJs,allowCrossTab:true,abortOnUserInput:false});}}catch(e){}",
                 null,
             )
         }, 900L)
@@ -986,12 +1172,12 @@ internal object WebViewPrewarmer {
         clearRemovalTimers()
         for (e in preuploads.values) {
             e.cancelled = true
-            e.b64 = null
+            e.clearB64AndReleaseBudget()
         }
         preuploads.clear()
         activeInjectEntry?.let {
             it.cancelled = true
-            it.b64 = null
+            it.clearB64AndReleaseBudget()
         }
         activeInjectEntry = null
     }
@@ -1028,6 +1214,17 @@ internal object WebViewPrewarmer {
         )
     }
 
+    private fun clearAppliedSwitchState(handle: PrewarmedHandle) {
+        handle.appliedMode = ""
+        handle.appliedModel = ""
+        handle.appliedThinking = ""
+        handle.inFlightTargetMode = ""
+        handle.inFlightTargetModel = ""
+        handle.inFlightTargetThinking = ""
+        handle.inFlightSwitchToken = 0L
+        handle.inFlightSwitchEpoch = 0L
+    }
+
     private fun resetDirtyPrewarmedPage(handle: PrewarmedHandle) {
         if (current !== handle) return
         handle.pageEpoch++
@@ -1038,7 +1235,7 @@ internal object WebViewPrewarmer {
         // Any remaining active entries would have to be re-staged on Send; clear them so reconciliation sends them cleanly.
         for (e in preuploads.values) {
             e.cancelled = true
-            e.b64 = null
+            e.clearB64AndReleaseBudget()
         }
         preuploads.clear()
         handle.dirtyPreupload = false
@@ -1048,6 +1245,7 @@ internal object WebViewPrewarmer {
         handle.modelSwitchInFlight = false
         handle.catalogProbeTriggered = false
         handle.catalogProbeInFlight = false
+        clearAppliedSwitchState(handle)
         clearModelSwitchTimer()
         clearCatalogProbeTimer()
         handle.webView.loadUrl(SiteConfig.HOME_URL, SiteConfig.EXTRA_HEADERS)
@@ -1056,6 +1254,7 @@ internal object WebViewPrewarmer {
     private fun pumpNextPreuploadOnMain() {
         val handle = current ?: return
         if (!handle.pageFinished || handle.loadFailed || handle.dirtyPreupload) return
+        if (handle.modelSwitchInFlight) return
         // Never inject attachments while an offscreen cross-tab probe is temporarily on the opposite tab!
         if (handle.catalogProbeInFlight) return
         // Never pump user images onto accounts.google.com / sign-in / challenge pages!
@@ -1076,13 +1275,24 @@ internal object WebViewPrewarmer {
                 "window.__webminiPreuploadBuffers[${next.key}]={name:${JSONObject.quote(next.finalStagedName)},mime:${JSONObject.quote(next.resolvedMime)},b64:''};"
 
         fun pumpChunk(offset: Int) {
-            if (myPump != chunkPumpToken.get() || next.cancelled || current !== handle || handle.pageEpoch != myEpoch || !isHomeOrigin(handle)) {
+            val interrupted = myPump != chunkPumpToken.get() || next.cancelled ||
+                current !== handle || handle.pageEpoch != myEpoch || !isHomeOrigin(handle) ||
+                handle.loadFailed || handle.dirtyPreupload || handle.modelSwitchInFlight
+            if (interrupted) {
                 if (activeInjectEntry === next) activeInjectEntry = null
+                if (!next.cancelled && current === handle && !handle.loadFailed &&
+                    !handle.dirtyPreupload && handle.modelSwitchInFlight
+                ) {
+                    // Preempted by a model switch: keep the staged Base64 + reserved budget and requeue.
+                    next.stage = PreuploadStage.READY_TO_INJECT
+                } else {
+                    next.clearB64AndReleaseBudget()
+                }
                 return
             }
             if (offset >= b64.length) {
                 next.stage = PreuploadStage.INJECTED_PENDING_ACK
-                next.b64 = null
+                next.clearB64AndReleaseBudget()
                 clearInjectAckTimer()
                 val ackTimeout = Runnable {
                     if (activeInjectEntry === next && handle.pageEpoch == myEpoch) {
@@ -1215,6 +1425,7 @@ internal object WebViewPrewarmer {
     @SuppressLint("SetJavaScriptEnabled")
     private fun createAndLoadOnMain(appCtx: Context, myToken: Long, shouldLoadHome: Boolean, proxyPort: Int) {
         if (myToken != prewarmToken.get() || MainActivity.isAlive() || current != null) return
+        var createdWv: WebView? = null
         try {
             val wrapper = MutableContextWrapper(appCtx)
             val bridge = DelegatingWebAppBridge()
@@ -1234,6 +1445,7 @@ internal object WebViewPrewarmer {
                 )
                 layout(0, 0, vw, vh)
             }
+            createdWv = wv
             configurePrewarmSettings(wv, appCtx, bridge)
             PageScripts.installAtDocumentStart(wv, mainWindow = true)
 
@@ -1245,10 +1457,12 @@ internal object WebViewPrewarmer {
                 pendingTargetMode = queuedTargetMode,
                 pendingTargetModel = queuedTargetModel,
                 pendingTargetThinking = queuedTargetThinking,
+                pendingProbeAfterSwitch = queuedProbeAfterSwitch,
             )
             queuedTargetMode = ""
             queuedTargetModel = ""
             queuedTargetThinking = ""
+            queuedProbeAfterSwitch = false
             wv.webViewClient = object : WebViewClient() {
                 @Deprecated("Legacy callback for API < 23")
                 @Suppress("OVERRIDE_DEPRECATION")
@@ -1282,9 +1496,12 @@ internal object WebViewPrewarmer {
                     handle.modelSwitchInFlight = false
                     handle.catalogProbeTriggered = false
                     handle.catalogProbeInFlight = false
+                    clearAppliedSwitchState(handle)
                     clearModelSwitchTimer()
                     clearCatalogProbeTimer()
                     if (current === handle) {
+                        clearRemovalTimers()
+                        handle.dirtyPreupload = false
                         val hadInjected = preuploads.values.any {
                             it.stage == PreuploadStage.INJECTED || it.stage == PreuploadStage.INJECTED_PENDING_ACK
                         } || activeInjectEntry != null
@@ -1302,14 +1519,16 @@ internal object WebViewPrewarmer {
                         // Kick any images/files the user already attached while Gemini was loading!
                         pumpNextPreuploadOnMain()
                         if (isHomeOrigin(handle)) {
-                            maybeProbeModelCatalogOnMain(handle, handle.pageEpoch)
+                            val forceProbe = pendingProbeForce
+                            pendingProbeForce = false
+                            maybeProbeModelCatalogOnMain(handle, handle.pageEpoch, force = forceProbe)
                         }
                     }
                 }
 
                 override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail?): Boolean {
                     if (current === handle) {
-                        releaseUnused("renderer-gone")
+                        releaseUnused("renderer-gone", deferDestroy = true)
                     }
                     return true
                 }
@@ -1331,6 +1550,10 @@ internal object WebViewPrewarmer {
             }
         } catch (t: Throwable) {
             Log.w(TAG, "WebViewPrewarmer init failed", t)
+            val orphan = createdWv
+            if (orphan != null && current?.webView !== orphan) {
+                runCatching { orphan.destroy() }
+            }
             releaseUnused("init-error")
         }
     }

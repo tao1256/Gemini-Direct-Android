@@ -5,6 +5,7 @@ import android.util.Base64
 import android.util.Log
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
+import org.json.JSONObject
 import java.util.Locale
 
 /**
@@ -84,7 +85,7 @@ internal class WebAppBridge(
         activity.runOnUiThread {
             if (hostWebView === activity.webViewOrNull && hostAllowed()) {
                 activity.loadingScreen.onDomReady()
-                if (activity.isBackgroundNotifyEnabled() || activity.isQuickAskBannerEnabled()) {
+                if (activity.isForeground && (activity.isBackgroundNotifyEnabled() || activity.isQuickAskBannerEnabled())) {
                     LocalNotifier.requestPermissionIfNeeded(activity, force = false)
                 }
                 LocalNotifier.syncQuickAskBanner(activity)
@@ -129,6 +130,14 @@ internal class WebAppBridge(
         activity.runOnUiThread {
             if (hostWebView === activity.webViewOrNull && hostAllowed() && isGeminiHomeUrl(hostWebView.url)) {
                 ModelCatalogStore.mergeFromJsJson(activity.applicationContext, json)
+                val obj = runCatching { JSONObject(json) }.getOrNull()
+                if (obj != null &&
+                    obj.optString("source").equals("offscreen_probe", ignoreCase = true) &&
+                    obj.optBoolean("probeComplete", false)
+                ) {
+                    val restored = obj.optBoolean("restored", true)
+                    activity.onMainCatalogProbeCompleted(restored)
+                }
             }
         }
     }

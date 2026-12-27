@@ -16,6 +16,7 @@ const val PREF_IOS_AMBIENT = "ios_ambient_effects"
 const val PREF_POWER_SAVER = "power_saver_mode"
 const val PREF_MCP_CHIP = "mcp_quick_chip_enabled"
 const val PREF_MCP_NAME = "mcp_custom_name"
+internal const val PREF_MCP_AUTO_ALLOW = "mcp_auto_allow"
 const val DEFAULT_MCP_NAME = "我的电脑"
 const val PREF_BG_NOTIFY = "background_local_notify"
 const val PREF_QUICK_ASK_BANNER = "quick_ask_banner_enabled"
@@ -125,6 +126,14 @@ internal fun Context.getMcpConnectorName(): String =
 
 internal fun Context.setMcpConnectorName(raw: String) {
     appPrefs.edit().putString(PREF_MCP_NAME, sanitizeMcpConnectorName(raw)).apply()
+}
+
+/** Auto-clicks "Always allow" (fallback "Allow once") ONLY on approval cards matching the user's configured MCP name (default OFF). */
+internal fun Context.isMcpAutoAllowEnabled(): Boolean =
+    appPrefs.getBoolean(PREF_MCP_AUTO_ALLOW, false)
+
+internal fun Context.setMcpAutoAllowEnabled(enabled: Boolean) {
+    appPrefs.edit().putBoolean(PREF_MCP_AUTO_ALLOW, enabled).apply()
 }
 
 /** Sends a local notification if Gemini finishes or requests MCP approval within 30s of backgrounding. */

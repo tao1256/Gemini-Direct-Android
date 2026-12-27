@@ -1,17 +1,20 @@
 package com.webmini.app
 
 import android.content.Context
+import android.os.SystemClock
 import android.util.Base64
 import android.util.Log
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
 import java.net.InetAddress
+import java.net.InetSocketAddress
 import java.net.Proxy
 import java.net.Socket
 import java.net.URI
 import java.net.URL
 import java.net.URLDecoder
+import java.net.UnknownHostException
 import java.util.LinkedHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.net.ssl.HttpsURLConnection
@@ -176,8 +179,12 @@ internal object ProxySubscriptionFetcher {
                 val out = ByteArrayOutputStream()
                 val buf = ByteArray(16 * 1024)
                 var total = 0
+                val readDeadlineMs = SystemClock.elapsedRealtime() + 30_000L
                 stream.use { input ->
                     while (true) {
+                        if (SystemClock.elapsedRealtime() > readDeadlineMs) {
+                            return FetchResult(error = "读取订阅内容超时")
+                        }
                         val n = input.read(buf)
                         if (n <= 0) break
                         total += n
@@ -245,11 +252,16 @@ internal object ProxySubscriptionFetcher {
         if (b.size == 16) {
             val u0 = b[0].toInt() and 0xFF
             val u1 = b[1].toInt() and 0xFF
+            val u2 = b[2].toInt() and 0xFF
+            val u3 = b[3].toInt() and 0xFF
             // fc00::/7 Unique Local, fe80::/10 Link-Local, ff00::/8 Multicast
             if ((u0 and 0xFE) == 0xFC || (u0 == 0xFE && (u1 and 0xC0) == 0x80) || u0 == 0xFF) return true
+            // 2001:db8::/32 documentation, 2001::/32 Teredo, 100::/64 discard-only
+            if (u0 == 0x20 && u1 == 0x01 && ((u2 == 0x0D && u3 == 0xB8) || (u2 == 0x00 && u3 == 0x00))) return true
+            if (u0 == 0x01 && u1 == 0x00 && (2..7).all { b[it].toInt() == 0 }) return true
             // 2002::/16 6to4 (embeds IPv4 in bytes 2..5)
             if (u0 == 0x20 && u1 == 0x02) {
-                return isForbiddenIpv4(b[2].toInt() and 0xFF, b[3].toInt() and 0xFF, b[4].toInt() and 0xFF, b[5].toInt() and 0xFF)
+                return isForbiddenIpv4(u2, u3, b[4].toInt() and 0xFF, b[5].toInt() and 0xFF)
             }
             // ::ffff:0:0/96 (IPv4-mapped), ::/96 (IPv4-compatible), ::ffff:0:0:0/96 (IPv4-translated),
             // 64:ff9b::/96 & 64:ff9b:1::/48 (NAT64) all carry embedded IPv4 in last 4 bytes!
@@ -258,7 +270,7 @@ internal object ProxySubscriptionFetcher {
             val isFf10to11 = (b[10].toInt() and 0xFF) == 0xFF && (b[11].toInt() and 0xFF) == 0xFF
             val isZero10to11 = b[10].toInt() == 0 && b[11].toInt() == 0
             val isIpv4Translated = isAllZero0to7 && (b[8].toInt() and 0xFF) == 0xFF && (b[9].toInt() and 0xFF) == 0xFF && isZero10to11
-            val isNat64 = u0 == 0x00 && u1 == 0x64 && (b[2].toInt() and 0xFF) == 0xFF && (b[3].toInt() and 0xFF) == 0x9B
+            val isNat64 = u0 == 0x00 && u1 == 0x64 && u2 == 0xFF && u3 == 0x9B
             if ((isAllZero0to7 && isZero8to9 && (isFf10to11 || isZero10to11)) || isIpv4Translated || isNat64) {
                 return isForbiddenIpv4(b[12].toInt() and 0xFF, b[13].toInt() and 0xFF, b[14].toInt() and 0xFF, b[15].toInt() and 0xFF)
             }
@@ -274,9 +286,12 @@ internal object ProxySubscriptionFetcher {
             b0 == 127 -> true // 127.0.0.0/8 loopback
             b0 == 169 && b1 == 254 -> true // 169.254.0.0/16 link-local / cloud metadata
             b0 == 172 && b1 in 16..31 -> true // 172.16.0.0/12 RFC1918
-            b0 == 192 && b1 == 0 && b2 == 0 -> true // 192.0.0.0/24 IETF protocol
+            b0 == 192 && b1 == 0 && (b2 == 0 || b2 == 2) -> true // 192.0.0.0/24 IETF protocol & 192.0.2.0/24 TEST-NET-1
+            b0 == 192 && b1 == 88 && b2 == 99 -> true // 192.88.99.0/24 6to4 relay anycast
             b0 == 192 && b1 == 168 -> true // 192.168.0.0/16 RFC1918
             b0 == 198 && (b1 == 18 || b1 == 19) -> true // 198.18.0.0/15 benchmark
+            b0 == 198 && b1 == 51 && b2 == 100 -> true // 198.51.100.0/24 TEST-NET-2
+            b0 == 203 && b1 == 0 && b2 == 113 -> true // 203.0.113.0/24 TEST-NET-3
             b0 >= 224 -> true // multicast & 240.0.0.0/4 reserved / broadcast
             else -> false
         }
@@ -716,20 +731,74 @@ internal object ProxySubscriptionFetcher {
             return checkSocket(delegate.createSocket(s, host, port, autoClose))
         }
 
+        private fun createValidatedSocket(
+            host: String,
+            port: Int,
+            localHost: InetAddress?,
+            localPort: Int,
+        ): Socket {
+            val addrs = InetAddress.getAllByName(host)
+            if (addrs.isEmpty()) throw UnknownHostException(host)
+            for (addr in addrs) {
+                if (isForbiddenAddress(addr)) throw SecurityException("blocked rebinding target")
+            }
+            var lastErr: Throwable? = null
+            val deadlineMs = SystemClock.elapsedRealtime() + 20_000L
+            for (addr in addrs) {
+                val remainingMs = (deadlineMs - SystemClock.elapsedRealtime()).toInt()
+                if (remainingMs <= 0) {
+                    throw lastErr ?: java.net.SocketTimeoutException("connect deadline exceeded")
+                }
+                val plain = Socket()
+                try {
+                    if (localHost != null) {
+                        plain.bind(InetSocketAddress(localHost, localPort))
+                    }
+                    plain.connect(InetSocketAddress(addr, port), minOf(CONNECT_TIMEOUT_MS, remainingMs))
+                    val ssl = delegate.createSocket(plain, host, port, true)
+                    checkSocket(ssl)
+                    return ssl
+                } catch (t: Throwable) {
+                    runCatching { plain.close() }
+                    if (t is SecurityException) throw t
+                    lastErr = t
+                }
+            }
+            throw lastErr ?: java.io.IOException("connect failed")
+        }
+
+        private fun createValidatedAddressSocket(
+            addr: InetAddress,
+            port: Int,
+            localAddress: InetAddress?,
+            localPort: Int,
+        ): Socket {
+            if (isForbiddenAddress(addr)) throw SecurityException("blocked rebinding target")
+            val plain = Socket()
+            try {
+                if (localAddress != null) {
+                    plain.bind(InetSocketAddress(localAddress, localPort))
+                }
+                plain.connect(InetSocketAddress(addr, port), CONNECT_TIMEOUT_MS)
+                val ssl = delegate.createSocket(plain, addr.hostAddress, port, true)
+                checkSocket(ssl)
+                return ssl
+            } catch (t: Throwable) {
+                runCatching { plain.close() }
+                throw t
+            }
+        }
+
         override fun createSocket(host: String, port: Int): Socket =
-            checkSocket(delegate.createSocket(host, port))
+            createValidatedSocket(host, port, null, 0)
 
         override fun createSocket(host: String, port: Int, localHost: InetAddress, localPort: Int): Socket =
-            checkSocket(delegate.createSocket(host, port, localHost, localPort))
+            createValidatedSocket(host, port, localHost, localPort)
 
-        override fun createSocket(host: InetAddress, port: Int): Socket {
-            if (isForbiddenAddress(host)) throw SecurityException("blocked rebinding target")
-            return checkSocket(delegate.createSocket(host, port))
-        }
+        override fun createSocket(host: InetAddress, port: Int): Socket =
+            createValidatedAddressSocket(host, port, null, 0)
 
-        override fun createSocket(address: InetAddress, port: Int, localAddress: InetAddress, localPort: Int): Socket {
-            if (isForbiddenAddress(address)) throw SecurityException("blocked rebinding target")
-            return checkSocket(delegate.createSocket(address, port, localAddress, localPort))
-        }
+        override fun createSocket(address: InetAddress, port: Int, localAddress: InetAddress, localPort: Int): Socket =
+            createValidatedAddressSocket(address, port, localAddress, localPort)
     }
 }

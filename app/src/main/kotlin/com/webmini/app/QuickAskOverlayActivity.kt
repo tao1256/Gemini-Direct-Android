@@ -93,6 +93,14 @@ class QuickAskOverlayActivity : Activity() {
         if (!isFinishing && !isDestroyed) setModelMenuVisible(false)
     }
 
+    private var modelCatalogLoadTimedOut = false
+    private val modelCatalogLoadTimeoutRunnable = Runnable {
+        if (!isFinishing && !isDestroyed && modelCatalog.forMode(selectedMode).models.isEmpty()) {
+            modelCatalogLoadTimedOut = true
+            if (modelMenuOpen) renderModelMenuContents()
+        }
+    }
+
     private var mountMcp = false
     private var attachMenuOpen = false
     private var modelMenuOpen = false
@@ -139,6 +147,10 @@ class QuickAskOverlayActivity : Activity() {
                 } else {
                     ""
                 }
+            }
+            if (bucket.models.isNotEmpty()) {
+                if (::modelMenu.isInitialized) modelMenu.removeCallbacks(modelCatalogLoadTimeoutRunnable)
+                modelCatalogLoadTimedOut = false
             }
             renderModeSwitch()
             renderModelChip()
@@ -290,6 +302,7 @@ class QuickAskOverlayActivity : Activity() {
             }
         } else {
             for (item in attachments) {
+                startBackgroundPreupload(item)
                 if ((isImageItem(item) || isVideoItem(item)) && item.thumb == null) loadThumbnailAsync(item)
             }
             if (!waitingForSystemPicker) focusKeyboard()
@@ -350,20 +363,19 @@ class QuickAskOverlayActivity : Activity() {
         val uris = state.getStringArrayList(STATE_ATTACH_URIS).orEmpty()
         val mimes = state.getStringArrayList(STATE_ATTACH_MIMES).orEmpty()
         val names = state.getStringArrayList(STATE_ATTACH_NAMES).orEmpty()
-        val keys = state.getLongArray(STATE_ATTACH_KEYS) ?: LongArray(0)
         attachments.clear()
         for (i in uris.indices) {
             val uri = runCatching { Uri.parse(uris[i]) }.getOrNull() ?: continue
             val mime = mimes.getOrNull(i) ?: "*/*"
             val name = names.getOrNull(i) ?: "已选附件"
-            val key = if (i < keys.size) keys[i] else -1L
-            attachments.add(AttachedItem(uri, mime, name, thumb = null, preuploadKey = key))
+            attachments.add(AttachedItem(uri, mime, name, thumb = null, preuploadKey = -1L))
         }
     }
 
     override fun onStart() {
         super.onStart()
         isOverlayForeground = true
+        isCurrentlyForeground = true
         ModelCatalogStore.addListener(modelCatalogListener)
         val latest = ModelCatalogStore.load(this)
         modelCatalog = latest
@@ -383,12 +395,19 @@ class QuickAskOverlayActivity : Activity() {
         renderModeSwitch()
         renderModelChip()
         renderMcpState()
+        if (modelMenuOpen && modelCatalog.forMode(selectedMode).models.isEmpty()) {
+            modelCatalogLoadTimedOut = false
+            modelMenu.removeCallbacks(modelCatalogLoadTimeoutRunnable)
+            modelMenu.postDelayed(modelCatalogLoadTimeoutRunnable, MODEL_CATALOG_LOAD_TIMEOUT_MS)
+            WebViewPrewarmer.requestModelCatalogRefresh(applicationContext, selectedMode, force = true)
+        }
         if (modelMenuOpen) renderModelMenuContents()
     }
 
     override fun onResume() {
         super.onResume()
         isOverlayForeground = true
+        isCurrentlyForeground = true
         waitingForSystemPicker = false
         activeVideoPreviewHandle?.resumeFromBackground()
         if (!submittedToMain && initialPrewarmFired) {
@@ -415,6 +434,8 @@ class QuickAskOverlayActivity : Activity() {
     override fun onStop() {
         super.onStop()
         isOverlayForeground = false
+        isCurrentlyForeground = false
+        if (::modelMenu.isInitialized) modelMenu.removeCallbacks(modelCatalogLoadTimeoutRunnable)
         ModelCatalogStore.removeListener(modelCatalogListener)
         if (!submittedToMain && !isChangingConfigurations && !MainActivity.isCurrentlyForeground()) {
             if (waitingForSystemPicker) {
@@ -435,6 +456,8 @@ class QuickAskOverlayActivity : Activity() {
         submittedToMain = false
         sendBtn.isEnabled = true
         modelMenu.removeCallbacks(autoHideModelMenuRunnable)
+        modelCatalogLoadTimedOut = false
+        modelMenu.removeCallbacks(modelCatalogLoadTimeoutRunnable)
         mountMcp = intent.getBooleanExtra(LocalNotifier.EXTRA_MOUNT_MCP, false)
         userModifiedMode = false
         userModifiedModelOrThinking = false
@@ -477,6 +500,12 @@ class QuickAskOverlayActivity : Activity() {
         modelMenuOpen = visible
         modelChipArrow.animate().rotation(if (visible) 180f else 0f).setDuration(150L).start()
         if (visible) {
+            if (modelCatalog.forMode(selectedMode).models.isEmpty()) {
+                modelCatalogLoadTimedOut = false
+                modelMenu.removeCallbacks(modelCatalogLoadTimeoutRunnable)
+                modelMenu.postDelayed(modelCatalogLoadTimeoutRunnable, MODEL_CATALOG_LOAD_TIMEOUT_MS)
+                WebViewPrewarmer.requestModelCatalogRefresh(applicationContext, selectedMode, force = true)
+            }
             renderModelMenuContents()
             // Cap menu scroll height so soft keyboard + attachment strip can never clip the top off screen.
             applyModelMenuMaxHeight()
@@ -495,6 +524,7 @@ class QuickAskOverlayActivity : Activity() {
                 modelMenu.translationY = 0f
             }
         } else {
+            modelMenu.removeCallbacks(modelCatalogLoadTimeoutRunnable)
             modelMenu.visibility = View.GONE
         }
     }
@@ -532,8 +562,22 @@ class QuickAskOverlayActivity : Activity() {
         renderModeSwitch()
         renderModelChip()
         renderMcpState()
-        if (modelMenuOpen) renderModelMenuContents()
-        WebViewPrewarmer.requestModelSwitch(applicationContext, selectedMode, selectedModel, selectedThinking)
+        if (modelCatalog.forMode(targetMode).models.isEmpty()) {
+            modelCatalogLoadTimedOut = false
+            if (modelMenuOpen) {
+                modelMenu.removeCallbacks(modelCatalogLoadTimeoutRunnable)
+                modelMenu.postDelayed(modelCatalogLoadTimeoutRunnable, MODEL_CATALOG_LOAD_TIMEOUT_MS)
+            }
+            if (MainActivity.isAlive()) {
+                WebViewPrewarmer.requestModelCatalogRefresh(applicationContext, targetMode, force = true)
+            } else {
+                WebViewPrewarmer.requestModelSwitch(applicationContext, selectedMode, "", "", probeAfterSwitch = true)
+            }
+            if (modelMenuOpen) renderModelMenuContents()
+        } else {
+            if (modelMenuOpen) renderModelMenuContents()
+            WebViewPrewarmer.requestModelSwitch(applicationContext, selectedMode, selectedModel, selectedThinking)
+        }
     }
 
     private fun renderModeSwitch() {
@@ -611,13 +655,54 @@ class QuickAskOverlayActivity : Activity() {
         val bucket = modelCatalog.forMode(selectedMode)
         val models = bucket.models
         if (models.isEmpty()) {
-            val loadingTv = TextView(this).apply {
-                text = "正在同步账号模型列表…"
-                textSize = 12.5f
-                setTextColor(hintColor)
-                setPadding((4 * d).toInt(), (8 * d).toInt(), (4 * d).toInt(), (8 * d).toInt())
+            val prewarmFailed = WebViewPrewarmer.isPrewarmLoadFailed()
+            if (!modelCatalogLoadTimedOut && !prewarmFailed) {
+                val loadingTv = TextView(this).apply {
+                    text = "正在同步账号模型列表…"
+                    textSize = 12.5f
+                    setTextColor(hintColor)
+                    setPadding((4 * d).toInt(), (8 * d).toInt(), (4 * d).toInt(), (8 * d).toInt())
+                }
+                modelList.addView(loadingTv)
+            } else {
+                val reason = if (isEmbeddedProxyEnabled() && !EmbeddedProxyConfig.hasConfig(this) && !ClashAutoBridge.isVpnActive(this)) {
+                    "未配置代理节点，请先在设置中导入订阅/YAML 或开启系统代理"
+                } else {
+                    "暂未获取到模型列表（请确认网络通畅且已在主界面登录 Gemini）"
+                }
+                val errorTv = TextView(this).apply {
+                    text = reason
+                    textSize = 12.5f
+                    setTextColor(hintColor)
+                    setPadding((4 * d).toInt(), (8 * d).toInt(), (4 * d).toInt(), (6 * d).toInt())
+                }
+                modelList.addView(errorTv)
+                val retryBtn = TextView(this).apply {
+                    text = "重新同步"
+                    textSize = 12.5f
+                    gravity = Gravity.CENTER
+                    setTextColor(accentText)
+                    background = makeOptionPillBg(selected = true)
+                    isClickable = true
+                    isFocusable = true
+                    setPadding((14 * d).toInt(), (7 * d).toInt(), (14 * d).toInt(), (7 * d).toInt())
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                    ).apply {
+                        gravity = Gravity.CENTER_HORIZONTAL
+                        topMargin = (4 * d).toInt()
+                    }
+                    setOnClickListener {
+                        modelCatalogLoadTimedOut = false
+                        modelMenu.removeCallbacks(modelCatalogLoadTimeoutRunnable)
+                        modelMenu.postDelayed(modelCatalogLoadTimeoutRunnable, MODEL_CATALOG_LOAD_TIMEOUT_MS)
+                        WebViewPrewarmer.requestModelCatalogRefresh(applicationContext, selectedMode, force = true)
+                        renderModelMenuContents()
+                    }
+                }
+                modelList.addView(retryBtn)
             }
-            modelList.addView(loadingTv)
         } else {
             val activeModel = selectedModel.ifEmpty { bucket.currentModel }
             val gap = (7 * d).toInt()
@@ -1003,6 +1088,8 @@ class QuickAskOverlayActivity : Activity() {
                         renderAttachmentState()
                         renderSendState()
                         loadThumbnailAsync(item)
+                    } else {
+                        runCatching { camFile?.delete() }
                     }
                 } else {
                     runCatching { camFile?.delete() }
@@ -1032,6 +1119,8 @@ class QuickAskOverlayActivity : Activity() {
                         renderAttachmentState()
                         renderSendState()
                         loadThumbnailAsync(item)
+                    } else if (resolvedUri != null) {
+                        runCatching { vidFile?.delete() }
                     }
                 } else {
                     runCatching { vidFile?.delete() }
@@ -1660,7 +1749,17 @@ class QuickAskOverlayActivity : Activity() {
             }
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         }
-        startActivity(launch)
+        val startOk = runCatching { startActivity(launch) }.isSuccess
+        if (!startOk) {
+            submittedToMain = false
+            sendBtn.isEnabled = true
+            if (preuploadedKeys.isNotEmpty()) {
+                WebViewPrewarmer.invalidateAfterFailedSubmit()
+            }
+            attachments.forEach { it.preuploadKey = -1L }
+            Toast.makeText(this, "无法打开发送界面", Toast.LENGTH_SHORT).show()
+            return
+        }
         @Suppress("DEPRECATION")
         overridePendingTransition(0, 0)
         finish()
@@ -1682,7 +1781,10 @@ class QuickAskOverlayActivity : Activity() {
     }
 
     override fun onDestroy() {
-        if (::modelMenu.isInitialized) modelMenu.removeCallbacks(autoHideModelMenuRunnable)
+        if (::modelMenu.isInitialized) {
+            modelMenu.removeCallbacks(autoHideModelMenuRunnable)
+            modelMenu.removeCallbacks(modelCatalogLoadTimeoutRunnable)
+        }
         if (!submittedToMain && !isChangingConfigurations && !waitingForSystemPicker && !MainActivity.isCurrentlyForeground()) {
             // Unconditionally schedule idle stop & release prewarmed WebView so Back/Home cancel leaves 0 drain.
             WebViewPrewarmer.cancelAllPreuploads()
@@ -1716,27 +1818,31 @@ class QuickAskOverlayActivity : Activity() {
         super.onDestroy()
     }
 
-    private companion object {
-        const val REQ_PICK_ATTACHMENT = 2301
-        const val REQ_CAPTURE_CAMERA = 2302
-        const val REQ_CAMERA_PERM = 2303
-        const val REQ_CAPTURE_VIDEO = 2304
-        const val MAX_ATTACHMENTS = 10
-        const val THUMB_DECODE_PX = 180
+    companion object {
+        @Volatile
+        internal var isCurrentlyForeground: Boolean = false
 
-        const val STATE_MOUNT_MCP = "state_mount_mcp"
-        const val STATE_SELECTED_MODE = "state_selected_mode"
-        const val STATE_SELECTED_MODEL = "state_selected_model"
-        const val STATE_SELECTED_THINKING = "state_selected_thinking"
-        const val STATE_USER_MOD_MODE = "state_user_mod_mode"
-        const val STATE_USER_MOD_MODEL = "state_user_mod_model"
-        const val STATE_WAITING_PICKER = "state_waiting_picker"
-        const val STATE_INITIAL_PREWARM = "state_initial_prewarm"
-        const val STATE_CAMERA_SEQ = "state_camera_seq"
-        const val STATE_VIDEO_SEQ = "state_video_seq"
-        const val STATE_PERM_FOR_VIDEO = "state_perm_for_video"
-        const val STATE_PENDING_CAM_URI = "state_pending_cam_uri"
-        const val STATE_PENDING_CAM_FILE = "state_pending_cam_file"
+        private const val REQ_PICK_ATTACHMENT = 2301
+        private const val REQ_CAPTURE_CAMERA = 2302
+        private const val REQ_CAMERA_PERM = 2303
+        private const val REQ_CAPTURE_VIDEO = 2304
+        private const val MAX_ATTACHMENTS = 10
+        private const val THUMB_DECODE_PX = 180
+        private const val MODEL_CATALOG_LOAD_TIMEOUT_MS = 12_000L
+
+        private const val STATE_MOUNT_MCP = "state_mount_mcp"
+        private const val STATE_SELECTED_MODE = "state_selected_mode"
+        private const val STATE_SELECTED_MODEL = "state_selected_model"
+        private const val STATE_SELECTED_THINKING = "state_selected_thinking"
+        private const val STATE_USER_MOD_MODE = "state_user_mod_mode"
+        private const val STATE_USER_MOD_MODEL = "state_user_mod_model"
+        private const val STATE_WAITING_PICKER = "state_waiting_picker"
+        private const val STATE_INITIAL_PREWARM = "state_initial_prewarm"
+        private const val STATE_CAMERA_SEQ = "state_camera_seq"
+        private const val STATE_VIDEO_SEQ = "state_video_seq"
+        private const val STATE_PERM_FOR_VIDEO = "state_perm_for_video"
+        private const val STATE_PENDING_CAM_URI = "state_pending_cam_uri"
+        private const val STATE_PENDING_CAM_FILE = "state_pending_cam_file"
         const val STATE_PENDING_VID_URI = "state_pending_vid_uri"
         const val STATE_PENDING_VID_FILE = "state_pending_vid_file"
         const val STATE_ATTACH_URIS = "state_attach_uris"

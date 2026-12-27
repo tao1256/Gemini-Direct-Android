@@ -2,6 +2,17 @@
 
 All notable changes to **Gemini Direct for Android** are documented in this file.
 
+## [v6.2.1] - 2026-12-27
+### Added
+- **可选开关「自动确认 MCP 工具权限」（默认关闭）**：设置页 MCP 卡片新增 opt-in 开关与实时运行时同步；开启后仅对与当前自定义 `@MCP` 名称严格匹配的权限卡片自动点击「始终允许」（无则兜底「允许一次」），内建 6 重防误点隔离（结构化标题区匹配并彻底隔绝工具参数预览区、拦截已知第三方应用及同名/短名/通用词、可见且未禁用拒绝按钮校验、防扩界早停守卫、450 ms 扫描节流 + 600 ms 点击冷却，以及后台看护 1.8 s 宽限窗避免误报中断流式回复）；关闭后立即彻底停用。
+### Fixed & Hardened
+- **彻底根治小组件「模型正在加载中」长时卡死**：修复主进程存活时跳过后台探测、切模令牌阻断重试、无超时兜底与透明小组件浮窗覆盖断网首页时 `!isForeground` 阻断重连探测的问题；补齐 12 秒超时重试按钮、`force` 强制重载、`onStart()` 重启定时、离屏切模后自动补探空目录及多账号 `/u/<N>/app` 路由识别。
+- **全面消除后台生命周期与预热竞态（多引擎 + 双路独立子体零信任深审收口）**：
+  - `MainActivity` 引入 `bgLifecycleEpoch` 与 `bgWatchUntilMs` 保护后台流式生成看护与代理启动顺序，修复后台重建 WebView 异步回调误操作旧实例、代理失败漏休眠、后台探测误杀前台小组件代理、后台重载误弹权限框/动画及成功后残留不可取消离线弹窗等问题；
+  - `WebViewPrewarmer` 修复 `onRenderProcessGone` 同步销毁崩溃（改为延迟销毁）、切模回调与附件预上传顺序倒置、重载后 `applied*` 残留误判、16 MiB 单文件 / 24 MB 队列 Base64 预占预算与临时文件全量清理；
+  - `gemini_ui_fixes.js` 补全阻塞弹窗期间探针延迟切回原 Tab 与延迟关菜单（严守 `hasBlockingDialog()` 不闪退红线）、`<mat-icon>` 图标连字过滤与 12 KB 目录回退保护；
+  - 安全与设置加固：`ProxySubscriptionFetcher` 预解析全量 IP + 保留 TLS SNI + 20 s/30 s 全局连接与读取截止时间 + 补全 RFC IPv4/IPv6 保留网段拦截；`NavigationPolicy` / `PopupManager` 收紧非 HTTPS 信任撤销与无 host 外链弹窗清理；`SettingsActivity` 代理预加载迁出 UI 线程并用 `WeakReference` 防泄漏，关闭电脑图标时实时联动状态文案；校准 `NOTICE.md` 720p 视频压缩说明。
+
 ## [v6.2] - 2026-12-25
 ### Added
 - **桌面小组件「对话 / 任务」双模式 + 动态模型与思考强度无感切换**：零硬编码实时同步当前账号（Free / Pro / Ultra）在对话与任务模式下的独立模型目录与思考强度菜单，未解锁档位（如 `Carbon`）自动灰显加锁 `🔒` 防误触；支持 ~100–200 ms 离屏无动画静默预切换，点发送直接以目标配置 0 延迟直达，取消小组件不污染持久化模式。

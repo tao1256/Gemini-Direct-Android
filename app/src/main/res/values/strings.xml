@@ -61,6 +61,8 @@
     <string name="mcp_chip_summary">在输入框左上缘与桌面小组件显示电脑图标，点击一键挂载自定义 @MCP 名称</string>
     <string name="mcp_name_edit">修改名称</string>
     <string name="mcp_guide_button">连接教程</string>
+    <string name="mcp_auto_allow_title">自动确认 MCP 工具权限</string>
+    <string name="mcp_auto_allow_summary">仅对与当前自定义 @MCP 同名的权限卡片自动点「始终允许」（无则兜底「允许一次」），请勿将名称设为其他应用名；默认关闭，开启前请确认电脑端 MCP 已做好目录白名单隔离</string>
     <string name="bg_notify_title">后台完成与授权提醒</string>
     <string name="bg_notify_summary">切后台 30 秒内若回复完成或弹出工具授权，发纯本地通知提醒（锁屏隐藏正文）</string>
     <string name="quick_bar_setting_title">通知栏快捷提问横幅</string>

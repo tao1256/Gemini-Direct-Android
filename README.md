@@ -36,7 +36,7 @@
   <img src="https://img.shields.io/github/actions/workflow/status/tao1256/Gemini-Direct-Android/build-apk.yml?label=CI&logo=github" alt="CI Status">
 </p>
 
-**[📥 下载最新版 APK (v6.2)](https://github.com/tao1256/Gemini-Direct-Android/releases/latest)** · **[✨ 核心亮点](#-核心功能)** · **[⚡ 3 步上手](#-3-步快速上手)** · **[💻 手机连电脑 MCP](docs/MCP_GUIDE.md)** · **[🛡️ 安全红线](#-安全与隐私红线)** · **[📋 更新日志](CHANGELOG.md)**
+**[📥 下载最新版 APK (v6.2.1)](https://github.com/tao1256/Gemini-Direct-Android/releases/latest)** · **[✨ 核心亮点](#-核心功能)** · **[⚡ 3 步上手](#-3-步快速上手)** · **[💻 手机连电脑 MCP](docs/MCP_GUIDE.md)** · **[🛡️ 安全红线](#-安全与隐私红线)** · **[📋 更新日志](CHANGELOG.md)**
 
 <br>
 
@@ -63,7 +63,7 @@
 | 🚀 | **一次配置 · 无需手开代理** | 支持 **HTTPS 订阅链接（Clash YAML / Base64 / `vmess` / `vless` / `trojan` / `ss` / `hy2`）** 与本地 YAML 导入（兼容 `v5.4–v5.8` 老版静默迁移）；进程级 `ProxyController` 隔离、不抢 VPN 槽位；手动开启外部 Clash / v2rayNG 等系统 VPN 时自动礼让不冲突。 |
 | 🧭 | **极简节点切换测速 + 7 天自动更新** | 设置页内置 **「节点与测速」** 弹窗：一键并发测速、实时彩色延迟徽标、支持手动锁定任意节点或切回 `⚡ 自动优选`（家宽置顶 + 非港澳主力 + 港澳 `HKMO-AI` 热备 + 按量兜底）；支持 **每 7 天后台静默刷新订阅**，失败保留原配置。 |
 | 🎬 | **图片 / 720p 视频 / Office 智能压缩** | **图片**：`>450 KB` 压至 2560px（长截图短边 1440px 防糊 + 32-bit 零色带，提速 ~10×）；<br>**视频**：`>4 MB` 用 Jetpack Media3 硬件极速转码为 **720p @ 15fps @ 1.2 Mbps HEVC/H.264**（HDR 转 SDR，13 MB 短视频压至 ~450 KB、瘦身 95%+ 且直通后台预上传）；<br>**Office**：`>3 MB` 的 `.pptx`/`.docx`/`.xlsx` 仅压缩内嵌大图，**文字、公式、图表与排版 0 损伤**，1–3 秒瘦身 50%–85%。 |
-| 💻 | **一键唤醒 `@MCP` 远程操控电脑** | **可一键唤醒 MCP，网页端也可以操控电脑**：设置里填入你的 MCP 连接器名称（如 `我的电脑` / `助手`），点输入框或小组件 💻 图标一键挂载 `@名称`，附零基础 [MCP 连接教程](docs/MCP_GUIDE.md)。 |
+| 💻 | **一键唤醒 `@MCP` 远程操控电脑** | **可一键唤醒 MCP，网页端也可以操控电脑**：设置里填入你的 MCP 连接器名称（如 `我的电脑` / `助手`），点输入框或小组件 💻 图标一键挂载 `@名称`；可选开启**「自动确认 MCP 工具权限」**（默认关闭，仅严格匹配当前自定义 `@MCP` 卡片），附零基础 [MCP 连接教程](docs/MCP_GUIDE.md)。 |
 | 📤 | **系统相册多选直接分享** | 支持 Android `ACTION_SEND_MULTIPLE`：在相册或文件管理器一次选中 **最多 10 个** 照片、视频、PDF 或 Office 文档，系统分享 → **发送到 Gemini** 自动批量压缩并注入。 |
 | 🔄 | **应用内免代理更新（通知栏进度条）** | 设置页点 **「检查更新 → 更新」**，全程走内置代理直下 GitHub Release，**通知栏实时显示进度条与「取消下载」按钮**，下载完成前绝不杀代理进程，**强校验 SHA-256 + 签名证书一致**后一键覆盖升级（完整保留登录态与订阅）。 |
 | 🔋 | **极简权限 & 零后台耗电** | **零谷歌框架、零 VPN 槽位、零悬浮窗权限**（`v6.1.1` 已彻底移除 `SYSTEM_ALERT_WINDOW`）；切后台 2s 冻结 JS、90s 自动停核、划掉进程彻底零残留。 |
@@ -86,7 +86,7 @@ flowchart LR
 
 ## ⚔️ 对比传统方案
 
-| 体验维度 | **Gemini Direct v6.2** | 普通网页套壳 | 常驻 Clash / 全局 VPN |
+| 体验维度 | **Gemini Direct v6.2.1** | 普通网页套壳 | 常驻 Clash / 全局 VPN |
 | :--- | :--- | :--- | :--- |
 | **需要手动开关代理吗** | **不需要**（一次配好，点击即用） | 每次手开 | 每次手开或常驻费电 |
 | **账号封号风险** | **极低**（直连官方原版，无中转/无魔改） | 视实现 | 官方原版 |
@@ -104,7 +104,7 @@ flowchart LR
 ## ⚡ 3 步快速上手
 
 ### 第 1 步 · 下载安装
-前往 [Releases 最新版](https://github.com/tao1256/Gemini-Direct-Android/releases/latest) 下载 `Gemini-v6.2.apk` 直接安装（支持 Android 5.0+，主流 ARM64 机型自动启用内置核心）。
+前往 [Releases 最新版](https://github.com/tao1256/Gemini-Direct-Android/releases/latest) 下载 `Gemini-v6.2.1.apk` 直接安装（支持 Android 5.0+，主流 ARM64 机型自动启用内置核心）。
 
 ### 第 2 步 · 一次性导入代理订阅（以后彻底告别手开代理）
 1. 长按桌面 Gemini 图标 → 点 **「Gemini 设置」**（长按快捷菜单极简，仅保留 **发起新对话** 和 **Gemini 设置**）；

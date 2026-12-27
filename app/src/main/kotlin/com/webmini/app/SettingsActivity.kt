@@ -44,6 +44,8 @@ class SettingsActivity : Activity() {
     private lateinit var mcpNameStatus: TextView
     private var suppressEmbeddedSwitchListener: Boolean = false
     private var suppressAutoUpdateSwitchListener: Boolean = false
+    private var preloadInFlight: Boolean = false
+    private var userTouchedEmbeddedSwitch: Boolean = false
     private var pendingInstallApk: java.io.File? = null
     private var isResumedNow: Boolean = false
     private var activeGithubDialog: android.app.Dialog? = null
@@ -115,6 +117,7 @@ class SettingsActivity : Activity() {
             isChecked = isMcpChipEnabled()
             setOnCheckedChangeListener { _, checked ->
                 setMcpChipEnabled(checked)
+                refreshMcpNameUi()
                 Log.i(TAG, "MCP quick chip -> $checked")
             }
         }
@@ -124,6 +127,13 @@ class SettingsActivity : Activity() {
             openGitHubViaProxyOrBrowser(SiteConfig.MCP_GUIDE_URL, "MCP 连接教程")
         }
         refreshMcpNameUi()
+        findViewById<MaterialSwitch>(R.id.mcp_auto_allow_switch).apply {
+            isChecked = isMcpAutoAllowEnabled()
+            setOnCheckedChangeListener { _, checked ->
+                setMcpAutoAllowEnabled(checked)
+                Log.i(TAG, "MCP auto-allow -> $checked")
+            }
+        }
 
         findViewById<MaterialSwitch>(R.id.bg_notify_switch).apply {
             isChecked = isBackgroundNotifyEnabled()
@@ -164,6 +174,7 @@ class SettingsActivity : Activity() {
         embeddedProxySwitch.isChecked = isEmbeddedProxyEnabled()
         embeddedProxySwitch.setOnCheckedChangeListener { _, checked ->
             if (suppressEmbeddedSwitchListener) return@setOnCheckedChangeListener
+            userTouchedEmbeddedSwitch = true
             setEmbeddedProxyEnabled(checked)
             if (!checked) {
                 EmbeddedProxyManager.stopNow(applicationContext, clearWebView = true)
@@ -292,7 +303,11 @@ class SettingsActivity : Activity() {
 
     private fun refreshMcpNameUi() {
         val name = getMcpConnectorName()
-        mcpNameStatus.text = "当前挂载：@$name（点电脑图标自动挂载 @$name）"
+        mcpNameStatus.text = if (isMcpChipEnabled()) {
+            "当前挂载：@$name（点电脑图标自动挂载 @$name）"
+        } else {
+            "当前名称：@$name（电脑快捷图标已关闭，仍用于小组件与自动授权匹配）"
+        }
     }
 
     private fun showEditMcpNameDialog() {
@@ -449,7 +464,34 @@ class SettingsActivity : Activity() {
 
     private fun refreshEmbeddedProxyUi() {
         val hasBin = EmbeddedProxyManager.hasCoreBinary(this)
-        val hasCfg = EmbeddedProxyConfig.hasConfig(this) || EmbeddedProxyConfig.ensurePreloadedIfAvailable(this)
+        val hasCfg = EmbeddedProxyConfig.hasConfig(this)
+        if (!hasCfg && !isEmbeddedProxyPreloadDone() && !preloadInFlight) {
+            preloadInFlight = true
+            val appCtx = applicationContext
+            val liveRef = java.lang.ref.WeakReference(this)
+            kotlin.concurrent.thread(name = "settings-proxy-preload", isDaemon = true) {
+                var ok = false
+                try {
+                    ok = EmbeddedProxyConfig.ensurePreloadedIfAvailable(appCtx)
+                } catch (t: Throwable) {
+                    Log.w(TAG, "settings-proxy-preload failed", t)
+                } finally {
+                    val live = liveRef.get()
+                    if (live != null && !live.isFinishing && !live.isDestroyed) {
+                        live.runOnUiThread {
+                            if (live.isFinishing || live.isDestroyed) return@runOnUiThread
+                            live.preloadInFlight = false
+                            if (ok && !live.userTouchedEmbeddedSwitch) {
+                                live.suppressEmbeddedSwitchListener = true
+                                live.embeddedProxySwitch.isChecked = live.isEmbeddedProxyEnabled()
+                                live.suppressEmbeddedSwitchListener = false
+                            }
+                            live.refreshEmbeddedProxyUi()
+                        }
+                    }
+                }
+            }
+        }
         val enabled = isEmbeddedProxyEnabled()
         val nodes = getEmbeddedProxyNodeCount()
         val src = getEmbeddedProxySourceName()
@@ -478,6 +520,7 @@ class SettingsActivity : Activity() {
         val modeTag = if (manualNode.isNotEmpty()) "手动：$manualNode" else "自动优选"
         embeddedProxyStatus.text = when {
             !hasBin -> "当前设备架构不支持内置核心（请使用外部 Clash Meta）"
+            !hasCfg && preloadInFlight -> "正在检查内置代理配置…"
             !hasCfg -> "未导入配置 · 粘贴订阅链接或选 YAML 即可免开 Clash 秒连"
             !enabled -> "已停用 · 已存 $nodes 个节点（$src）"
             EmbeddedProxyManager.isRunning() -> "运行中 · $modeTag · $nodes 个节点（127.0.0.1:${EmbeddedProxyManager.activePort} · $src）"

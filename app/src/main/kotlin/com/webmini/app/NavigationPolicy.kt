@@ -189,7 +189,10 @@ object NavigationPolicy {
                 else -> Decision.BLOCK
             }
         }
-        if (scheme != "http" && scheme != "https") return Decision.BLOCK
+        if (scheme == "http") {
+            return if (isAllowedHost(host)) Decision.BLOCK else Decision.OPEN_EXTERNALLY
+        }
+        if (scheme != "https") return Decision.BLOCK
         return if (!isAllowedHost(host) && !isLoginHopUrl(uri)) Decision.OPEN_EXTERNALLY else Decision.LOAD
     }
 }
