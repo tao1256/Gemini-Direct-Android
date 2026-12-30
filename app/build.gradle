@@ -112,7 +112,7 @@ dependencies {
     // in). The library + an explicit exit listener replaces that with a
     // plain crossfade of the splash into the app's loading screen on
     // every device. Pre-Android 12 behavior is unchanged.
-    implementation 'androidx.core:core-splashscreen:1.0.1'
+    implementation 'androidx.core:core-splashscreen:1.2.0'
     // androidx.webkit: gives us WebViewFeature.isFeatureSupported() which we
     // use to detect whether the current WebView is new enough.
     implementation 'androidx.webkit:webkit:1.12.1'
