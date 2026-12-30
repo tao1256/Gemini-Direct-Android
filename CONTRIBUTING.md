@@ -30,3 +30,10 @@ bash scripts/fetch-mihomo.sh
   - 涉及 WebView / JS 桥接 / Intent / 外部 URI / 本地代理控制面的改动，必须维持既有最小权限与白名单隔离；
   - 新增权限需在 PR 说明充分理由（本项目坚持零 GMS、零 VPN 槽位、零悬浮窗权限）；
 - 提交前请至少完成本地 `./gradlew assembleDebug` 编译通过并在真机或模拟器验证核心路径。
+
+### 3.1 架构减法与功能冻结边界
+- **自研 5 协议 URI 转换器（`ProxySubscriptionFetcher.kt` 内的 `vmess` / `vless` / `trojan` / `ss` / `hy2`）已功能冻结（Maintenance-Only Freeze）**：
+  - **仅接受**：安全漏洞修复（SSRF / YAML 注入 / OOM / 畸形输入崩溃）与现有 5 协议的回归修复；
+  - **明确拒绝**：新增第 6 种及以上协议（如 `tuic://`、`anytls://`、`wireguard://`、`socks5://`、`naive://` 等）或小众机场私有扩展参数；也不接受删除已有解析代码；
+  - 订阅导入请优先引导用户使用标准 Clash / Mihomo YAML 订阅链接或本地 YAML 文件，必要时先用 subconverter 转换。
+- **不重写稳定核心**：`EmbeddedProxyConfig.kt` 手写 YAML 解析器已有单测护航且运行稳定，P1 阶段不做重写；`MainActivity.kt` 不在本阶段大拆。

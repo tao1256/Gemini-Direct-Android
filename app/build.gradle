@@ -19,8 +19,8 @@ android {
         applicationId "com.tao.gemini"
         minSdk 21
         targetSdk 34
-        versionCode 621
-        versionName "6.2.1"
+        versionCode 622
+        versionName "6.2.2"
         // AGP 8+ disables BuildConfig generation by default. We need it for
         // BuildConfig.APPLICATION_ID in Hooker.kt and BuildConfig.EXPERIMENTAL in
         // the app code.
@@ -88,6 +88,10 @@ android {
         includeInApk = false
         includeInBundle = false
     }
+
+    testOptions {
+        unitTests.returnDefaultValues = true
+    }
 }
 
 dependencies {
@@ -112,9 +116,75 @@ dependencies {
     // androidx.webkit: gives us WebViewFeature.isFeatureSupported() which we
     // use to detect whether the current WebView is new enough.
     implementation 'androidx.webkit:webkit:1.12.1'
-    // Jetpack Media3 Transformer: official hardware-accelerated 1080p HEVC/H.264 video compression
+    // Jetpack Media3 Transformer: official hardware-accelerated 720p HEVC/H.264 video compression
     // with automatic HDR10/HLG tone-mapping, rotation handling, and smart frame-rate capping.
     implementation 'androidx.media3:media3-transformer:1.4.1'
     implementation 'androidx.media3:media3-effect:1.4.1'
     implementation 'androidx.media3:media3-common:1.4.1'
+
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.json:json:20240303'
+}
+
+def resolvePython3 = { ->
+    def candidates = []
+    def propPy = findProperty('pythonExec')?.toString()?.trim()
+    if (propPy) candidates << [propPy]
+    def envPy = System.getenv('GEMINI_PYTHON')?.trim()
+    if (envPy) candidates << [envPy]
+    [
+        '.venv/Scripts/python.exe',
+        '../.venv/Scripts/python.exe',
+        '.venv/bin/python',
+        '../.venv/bin/python',
+    ].each { relPath ->
+        def f = new File(rootDir, relPath)
+        if (f.exists()) candidates << [f.absolutePath]
+    }
+    def isWin = System.getProperty('os.name').toLowerCase(Locale.ROOT).contains('win')
+    if (isWin) candidates << ['py', '-3']
+    candidates << ['python3']
+    candidates << ['python']
+
+    for (List<String> cmd : candidates) {
+        try {
+            def probe = new ArrayList<String>(cmd)
+            probe.addAll(['-c', "import sys; print('PY3_OK' if sys.version_info[0] >= 3 else 'BAD')"])
+            def p = new ProcessBuilder(probe).redirectErrorStream(true).start()
+            def out = p.inputStream.getText('UTF-8')
+            if (p.waitFor() == 0 && out.contains('PY3_OK')) return cmd
+        } catch (Exception ignored) {}
+    }
+    throw new GradleException(
+        'Python 3 is required for verifyJsBundle. Pass -PpythonExec=<path> or set GEMINI_PYTHON.'
+    )
+}
+
+tasks.register('verifyJsBundle') {
+    group = 'verification'
+    description = 'Verify gemini_ui_fixes.js matches js-src modules and passes ES5 check.'
+    inputs.files(fileTree('src/main/js-src/gemini_ui_fixes') { include '*.js' })
+    inputs.files(fileTree('src/main/assets/js') { include '*.js' })
+    inputs.file("${rootDir}/scripts/build-js.py")
+    inputs.file("${rootDir}/scripts/check-es5.py")
+    def stampFile = layout.buildDirectory.file('intermediates/js_bundle_verify.stamp')
+    outputs.file(stampFile)
+    doLast {
+        def pyCmd = resolvePython3()
+        exec {
+            workingDir rootDir
+            commandLine(pyCmd + ['scripts/build-js.py', '--check'])
+        }
+        exec {
+            workingDir rootDir
+            commandLine(pyCmd + ['scripts/check-es5.py'])
+        }
+        def outFile = stampFile.get().asFile
+        outFile.parentFile.mkdirs()
+        outFile.text = "verified=${System.currentTimeMillis()}\n"
+    }
+}
+
+tasks.matching { it.name == 'preBuild' || it.name == 'check' }.configureEach {
+    dependsOn 'verifyJsBundle'
 }

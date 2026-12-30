@@ -66,4 +66,5 @@ app/src/main/jniLibs/**/libmihomo.so
 *.yml
 !.github/workflows/*.yml
 !.github/workflows/*.yaml
+!.github/dependabot.yml
 keystore/

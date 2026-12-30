@@ -199,7 +199,7 @@ internal object EmbeddedProxyConfig {
         }
     }
 
-    private fun upgradeLegacyTemplateInMemory(
+    internal fun upgradeLegacyTemplateInMemory(
         rawContent: String,
         port: Int,
         ctrlPort: Int,
@@ -464,7 +464,7 @@ internal object EmbeddedProxyConfig {
      * (`ws-opts`, `reality-opts`, `grpc-opts`, `headers`) and sub-lists (`alpn:\n  - h2`)
      * keep their exact relative indentation intact.
      */
-    private fun parseProxiesSection(lines: List<String>): LinkedHashMap<String, List<String>> {
+    internal fun parseProxiesSection(lines: List<String>): LinkedHashMap<String, List<String>> {
         val result = LinkedHashMap<String, List<String>>()
         var inProxies = false
         var itemIndent = -1
@@ -554,7 +554,7 @@ internal object EmbeddedProxyConfig {
      * can never break out to indent 0 and inject top-level Mihomo keys (`allow-lan`, `dns`, `rules`,
      * `external-controller`, `tun`, YAML document markers, or control characters).
      */
-    private fun sanitizeProxyBlockForTemplate(block: List<String>): List<String>? {
+    internal fun sanitizeProxyBlockForTemplate(block: List<String>): List<String>? {
         if (block.isEmpty()) return null
         val out = ArrayList<String>(block.size)
         for (rawLine in block) {
@@ -624,7 +624,7 @@ internal object EmbeddedProxyConfig {
      * Supports block-style groups, flow-style groups (`- { name: ..., proxies: [...] }`),
      * and inline `proxies: [a, b]` arrays.
      */
-    private fun parseProxyGroupsSection(lines: List<String>): LinkedHashMap<String, List<String>> {
+    internal fun parseProxyGroupsSection(lines: List<String>): LinkedHashMap<String, List<String>> {
         val groups = LinkedHashMap<String, List<String>>()
         var inGroups = false
         var groupIndent = -1
@@ -720,7 +720,7 @@ internal object EmbeddedProxyConfig {
         return groups
     }
 
-    private fun resolveAiProxyOrder(
+    internal fun resolveAiProxyOrder(
         allProxies: LinkedHashMap<String, List<String>>,
         groups: LinkedHashMap<String, List<String>>,
     ): List<String> {
@@ -930,7 +930,7 @@ internal object EmbeddedProxyConfig {
     }
 
     /** Unquotes YAML single-quoted, double-quoted (with standard escapes & Unicode), or bare scalars (stripping inline `#` comments). */
-    private fun unquoteYaml(rawVal: String): String {
+    internal fun unquoteYaml(rawVal: String): String {
         val v = rawVal.trim()
         if (v.isEmpty()) return ""
         if (v.startsWith("'")) {
@@ -950,7 +950,7 @@ internal object EmbeddedProxyConfig {
         return (if (commentIdx >= 0) v.substring(0, commentIdx) else v).trim()
     }
 
-    private fun decodeYamlDoubleQuoted(inner: String): String {
+    internal fun decodeYamlDoubleQuoted(inner: String): String {
         val sb = StringBuilder(inner.length)
         var i = 0
         while (i < inner.length) {

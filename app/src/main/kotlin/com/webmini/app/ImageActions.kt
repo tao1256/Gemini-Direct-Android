@@ -254,7 +254,7 @@ internal class ImageActions(private val activity: MainActivity) {
     // ---- shared fetch ---------------------------------------------------------------------
 
     @Volatile
-    private var cachedUserAgent: String = SiteConfig.USER_AGENT
+    private var cachedUserAgent: String? = null
 
     /**
      * Requests [url] on a worker thread with the WebView's cookies and calls
@@ -271,7 +271,7 @@ internal class ImageActions(private val activity: MainActivity) {
         activity.webViewOrNull?.settings?.userAgentString
             ?.takeIf { it.isNotEmpty() }
             ?.let { cachedUserAgent = it }
-        val userAgent = cachedUserAgent
+        val userAgent = cachedUserAgent?.takeIf { it.isNotEmpty() } ?: SiteConfig.USER_AGENT
 
         thread(name = threadName) {
             var connection: HttpURLConnection? = null

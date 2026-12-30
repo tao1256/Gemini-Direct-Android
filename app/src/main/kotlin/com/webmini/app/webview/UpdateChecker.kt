@@ -29,17 +29,21 @@ import kotlin.concurrent.thread
  * Security invariants:
  * - Strictly allows HTTPS requests to `github.com` / `api.github.com` / `*.githubusercontent.com`
  *   (re-verified on every redirect hop).
- * - Enforces a 120 MB download cap and verifies the GitHub API SHA-256 asset digest when present.
+ * - Enforces a 120 MB download cap and REQUIRES a valid GitHub API SHA-256 asset digest; a
+ *   release asset without one is never auto-installed.
+ * - After the mandatory SHA-256 digest check, the downloaded APK must also match this app's
+ *   package name and signing certificate (dual verification).
  */
 object UpdateChecker {
 
     private const val TAG = "UpdateChecker"
     private const val REPO_API = "https://api.github.com/repos/${SiteConfig.RELEASES_REPO}/releases"
-    private const val USER_AGENT = SiteConfig.UPDATER_USER_AGENT
+    private val USER_AGENT: String get() = SiteConfig.UPDATER_USER_AGENT
     private const val APK_ASSET = "app-release.apk"
     private const val MAX_REDIRECTS = 6
     private const val MAX_APK_BYTES = 120L * 1024L * 1024L
     private const val UPDATE_CACHE_DIR = "update_apks"
+    private val SHA256_HEX_REGEX = Regex("^[0-9a-fA-F]{64}$")
     private val downloading = AtomicBoolean(false)
     private val cancelled = AtomicBoolean(false)
     private val notifLock = Any()
@@ -157,8 +161,9 @@ object UpdateChecker {
 
     /**
      * Downloads the release APK via [EmbeddedProxyManager.javaProxy] (with system-network fallback)
-     * into `cacheDir/update_apks/`, verifies its SHA-256 digest when provided by GitHub, and invokes
-     * [onComplete] on a worker thread.
+     * into `cacheDir/update_apks/`, enforces the GitHub API SHA-256 digest (missing or malformed
+     * digests abort the install), then verifies the APK package name and signing certificate
+     * before invoking the listener on a worker thread.
      */
     fun downloadApkViaProxy(
         context: Context,
@@ -229,14 +234,18 @@ object UpdateChecker {
                         downloadListener?.onStatusChanged(currentStatusText)
                         postProgressNotificationIfActive(appCtx, versionLabel, 100, currentStatusText)
 
-                        val expectedHash = asset.expectedSha256
-                        if (!expectedHash.isNullOrBlank()) {
-                            val actualHash = sha256Of(tmpFile)
-                            if (!actualHash.equals(expectedHash, ignoreCase = true)) {
-                                runCatching { tmpFile.delete() }
-                                finishDownload(appCtx, null, "安装包 SHA-256 校验失败，已中止安装", false)
-                                return@thread
-                            }
+                        val hashErr = validateExpectedSha256(asset.expectedSha256)
+                        if (hashErr != null) {
+                            runCatching { tmpFile.delete() }
+                            finishDownload(appCtx, null, hashErr, false)
+                            return@thread
+                        }
+                        val expectedHash = asset.expectedSha256.orEmpty().trim()
+                        val actualHash = sha256Of(tmpFile)
+                        if (!actualHash.equals(expectedHash, ignoreCase = true)) {
+                            runCatching { tmpFile.delete() }
+                            finishDownload(appCtx, null, "安装包 SHA-256 校验失败，已中止安装", false)
+                            return@thread
                         }
 
                         val sigErr = verifyApkPackageAndSignature(appCtx, tmpFile)
@@ -455,7 +464,7 @@ object UpdateChecker {
         throw IllegalStateException("下载失败")
     }
 
-    private fun requireAllowedGitHubUrl(uri: URI) {
+    internal fun requireAllowedGitHubUrl(uri: URI) {
         if (!"https".equals(uri.scheme, ignoreCase = true)) {
             throw SecurityException("仅允许 HTTPS 下载链接")
         }
@@ -467,6 +476,20 @@ object UpdateChecker {
         if (!allowed) {
             throw SecurityException("拒绝非 GitHub 官方域名的更新跳转：$host")
         }
+    }
+
+    /**
+     * Mandatory self-update digest gate: auto-install is only allowed when GitHub's release API
+     * supplied a well-formed 64-hex SHA-256 digest for the asset. Returns an error message when
+     * the digest is missing or malformed (users are sent to GitHub Releases to verify manually),
+     * or null when [expectedHash] is usable.
+     */
+    internal fun validateExpectedSha256(expectedHash: String?): String? {
+        val trimmed = expectedHash?.trim()
+        if (trimmed.isNullOrEmpty() || !SHA256_HEX_REGEX.matches(trimmed)) {
+            return "发布页缺少有效的安装包 SHA-256 摘要，已中止自动安装（请前往 GitHub Releases 手动核验）"
+        }
+        return null
     }
 
     private fun sha256Of(file: File): String {
@@ -483,9 +506,9 @@ object UpdateChecker {
     }
 
     /**
-     * Always verifies that the downloaded APK belongs to this app's packageName and is signed
-     * with the same signing certificate as the currently installed APK — even if GitHub's API
-     * response omits the optional asset SHA-256 digest.
+     * Second verification layer (after the mandatory SHA-256 digest check): always verifies that
+     * the downloaded APK belongs to this app's packageName and is signed with the same signing
+     * certificate as the currently installed APK.
      */
     @Suppress("DEPRECATION")
     private fun verifyApkPackageAndSignature(appCtx: Context, apkFile: File): String? {
@@ -539,7 +562,7 @@ object UpdateChecker {
         }.toSet()
     }
 
-    private fun resolveAsset(release: JSONObject): ReleaseAssetInfo {
+    internal fun resolveAsset(release: JSONObject): ReleaseAssetInfo {
         val defaultPage = "https://github.com/${SiteConfig.RELEASES_REPO}/releases"
         val rawPage = if (!release.isNull("html_url")) release.optString("html_url", "").trim() else ""
         val page = if (rawPage.isNotEmpty()) {

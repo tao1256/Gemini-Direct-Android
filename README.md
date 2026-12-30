@@ -4,9 +4,9 @@
 
 # Gemini Direct for Android
 
-**无需手动打开代理 · 官方原版无封号风险 · 免谷歌框架 · 桌面小组件 0 延迟发送**
+**无需手动打开代理 · 直连官方原版（无中转低风控） · 免谷歌框架 · 桌面小组件 0 延迟发送**
 
-*No Manual VPN Toggling · Official Unmodified Gemini (Ban-Safe) · No GMS Required · Zero-Latency Home-Screen Widget*
+*No Manual VPN Toggling · Direct Official Web (No 3rd-Party Relay) · No GMS Required · Zero-Latency Home-Screen Widget*
 
 <p>
   <strong>简体中文</strong> | <a href="README_EN.md">English</a>
@@ -36,7 +36,7 @@
   <img src="https://img.shields.io/github/actions/workflow/status/tao1256/Gemini-Direct-Android/build-apk.yml?label=CI&logo=github" alt="CI Status">
 </p>
 
-**[📥 下载最新版 APK (v6.2.1)](https://github.com/tao1256/Gemini-Direct-Android/releases/latest)** · **[✨ 核心亮点](#-核心功能)** · **[⚡ 3 步上手](#-3-步快速上手)** · **[💻 手机连电脑 MCP](docs/MCP_GUIDE.md)** · **[🛡️ 安全红线](#-安全与隐私红线)** · **[📋 更新日志](CHANGELOG.md)**
+**[📥 下载最新版 APK (v6.2.2)](https://github.com/tao1256/Gemini-Direct-Android/releases/latest)** · **[✨ 核心亮点](#-核心功能)** · **[⚡ 3 步上手](#-3-步快速上手)** · **[💻 手机连电脑 MCP](docs/MCP_GUIDE.md)** · **[🛡️ 安全红线](#-安全与隐私红线)** · **[📋 更新日志](CHANGELOG.md)**
 
 <br>
 
@@ -49,7 +49,7 @@
 > [!IMPORTANT]
 > ### 为什么选择 Gemini Direct？
 > 1. **无需手动打开代理**：只需在设置里粘贴一次订阅链接或导入 YAML，以后**直接点开就能用**——内置官方 `mihomo` 核心 **55 ms 秒启**，不占系统 VPN 槽位、无状态栏 VPN 图标、不影响其他任何 App，划掉即零耗电。
-> 2. **官方原版，无封号风险**：直连官方原版 `gemini.google.com`，**零第三方 API 中转、零协议魔改**；**无需谷歌框架（GMS）**（华为/鸿蒙/国产机直装），**普通免费 Google 账号即可使用**，有 Google AI Pro / Ultra 会员自动解锁全部旗舰模型。
+> 2. **直连官方原版（无中转低风控）**：直连官方 `gemini.google.com`，**零第三方 API 中转、零协议魔改**，大幅降低非官方客户端常见的风控风险；**无需谷歌框架（GMS）**（华为/鸿蒙/国产机直装），**普通免费 Google 账号即可使用**，有 Google AI Pro / Ultra 会员自动解锁全部旗舰模型。
 
 ---
 
@@ -60,7 +60,7 @@
 | ⚡ | **桌面小组件 0 延迟发送** | **使用小组件可 0 延迟与 Gemini 对话**：点开极光小组件开始打字或拍图/录视频时，后台已无感拉起代理内核、预热 Chromium 并提前把 Gemini 主页加载就绪；手指点「发送」瞬间接管直发，真正 **0 等待**；中途取消 10 秒自动销毁释放，零后台偷电。 |
 | 🎛️ | **小组件「对话 / 任务」+ 模型与思考强度无感切换** | **零硬编码动态同步账号真实模型目录**（Free / Pro / Ultra 全适配，未解锁档位自动灰显加锁 `🔒`）；支持在悬浮小组件内一键切换 **对话 / 任务**、模型与思考强度，后台 **~100–200 ms 离屏静默预切换**（不闪菜单、取消不污染默认模式），点发送直接以目标模型发问。 |
 | 🎥 | **拍图 / 拍视频后台预上传 + 全屏预览与即时撤回** | 展开 `+` 即享 **`相机 \| 视频 \| 相册 \| 文件`** 4 胶囊（长按「相机」或「再拍」同样直达拍视频）；**照片与视频均在打字期间后台双线程静默压缩并预上传**；点缩略图可裁剪涂鸦或**全屏播放预览视频**，点 `×` 删除立刻中止并自动撤回旧附件，横竖屏拍照/录像永不丢图。 |
-| 🚀 | **一次配置 · 无需手开代理** | 支持 **HTTPS 订阅链接（Clash YAML / Base64 / `vmess` / `vless` / `trojan` / `ss` / `hy2`）** 与本地 YAML 导入（兼容 `v5.4–v5.8` 老版静默迁移）；进程级 `ProxyController` 隔离、不抢 VPN 槽位；手动开启外部 Clash / v2rayNG 等系统 VPN 时自动礼让不冲突。 |
+| 🚀 | **一次配置 · 无需手开代理** | 支持 **HTTPS 订阅链接（Clash YAML / Base64 / `vmess` / `vless` / `trojan` / `ss` / `hy2`，其中 URI 转换器已功能冻结）** 与本地 YAML 导入（兼容 `v5.4–v5.8` 老版静默迁移）；进程级 `ProxyController` 隔离、不抢 VPN 槽位；手动开启外部 Clash / v2rayNG 等系统 VPN 时自动礼让不冲突。 |
 | 🧭 | **极简节点切换测速 + 7 天自动更新** | 设置页内置 **「节点与测速」** 弹窗：一键并发测速、实时彩色延迟徽标、支持手动锁定任意节点或切回 `⚡ 自动优选`（家宽置顶 + 非港澳主力 + 港澳 `HKMO-AI` 热备 + 按量兜底）；支持 **每 7 天后台静默刷新订阅**，失败保留原配置。 |
 | 🎬 | **图片 / 720p 视频 / Office 智能压缩** | **图片**：`>450 KB` 压至 2560px（长截图短边 1440px 防糊 + 32-bit 零色带，提速 ~10×）；<br>**视频**：`>4 MB` 用 Jetpack Media3 硬件极速转码为 **720p @ 15fps @ 1.2 Mbps HEVC/H.264**（HDR 转 SDR，13 MB 短视频压至 ~450 KB、瘦身 95%+ 且直通后台预上传）；<br>**Office**：`>3 MB` 的 `.pptx`/`.docx`/`.xlsx` 仅压缩内嵌大图，**文字、公式、图表与排版 0 损伤**，1–3 秒瘦身 50%–85%。 |
 | 💻 | **一键唤醒 `@MCP` 远程操控电脑** | **可一键唤醒 MCP，网页端也可以操控电脑**：设置里填入你的 MCP 连接器名称（如 `我的电脑` / `助手`），点输入框或小组件 💻 图标一键挂载 `@名称`；支持按需开启**「自动确认 MCP 工具权限」**（默认关闭，仅严格匹配当前自定义 `@MCP` 权限卡片，内建 6 重防误点隔离），附零基础 [MCP 连接教程](docs/MCP_GUIDE.md)。 |
@@ -79,17 +79,17 @@ flowchart LR
     B --> D["🌐 Chromium WebView\n(进程级 ProxyController · 0 VPN 槽位)"]
     C --> B
     D -->|"仅白名单域名\n127.0.0.1 随机端口"| E["🛡️ 内置 mihomo 核心\n(55ms 秒启 · Bearer 鉴权 · MATCH,REJECT)"]
-    E -->|"GEMINI-SELECT\n自动四层优选 / 手动锁定"| F["✨ 官方 gemini.google.com\n(原版无封号风险 · @MCP 控电脑)"]
+    E -->|"GEMINI-SELECT\n自动四层优选 / 手动锁定"| F["✨ 官方 gemini.google.com\n(直连官方原版 · @MCP 控电脑)"]
 ```
 
 ---
 
 ## ⚔️ 对比传统方案
 
-| 体验维度 | **Gemini Direct v6.2.1** | 普通网页套壳 | 常驻 Clash / 全局 VPN |
+| 体验维度 | **Gemini Direct v6.2.2** | 普通网页套壳 | 常驻 Clash / 全局 VPN |
 | :--- | :--- | :--- | :--- |
 | **需要手动开关代理吗** | **不需要**（一次配好，点击即用） | 每次手开 | 每次手开或常驻费电 |
-| **账号封号风险** | **极低**（直连官方原版，无中转/无魔改） | 视实现 | 官方原版 |
+| **账号风控风险** | **较低**（直连官方原版，无中转/无魔改） | 视实现 | 官方原版 |
 | **谷歌框架（GMS）** | **不需要**（华为/鸿蒙/国产机直装） | 不需要 | 官方 App 强依赖 GMS |
 | **Google 会员要求** | **不需要**（免费直登，有会员自动更强） | 不需要 | 不需要 |
 | **占用 Android VPN 槽位 / 影响其他 App** | **0 占用 · 0 VPN 图标 · 0 影响** | 0 占用 | 独占唯一槽位 · 影响全局 |
@@ -104,13 +104,14 @@ flowchart LR
 ## ⚡ 3 步快速上手
 
 ### 第 1 步 · 下载安装
-前往 [Releases 最新版](https://github.com/tao1256/Gemini-Direct-Android/releases/latest) 下载 `Gemini-v6.2.1.apk` 直接安装（支持 Android 5.0+，主流 ARM64 机型自动启用内置核心）。
+前往 [Releases 最新版](https://github.com/tao1256/Gemini-Direct-Android/releases/latest) 下载 `Gemini-v6.2.2.apk` 直接安装（支持 Android 5.0+，主流 ARM64 机型自动启用内置核心）。
 
 ### 第 2 步 · 一次性导入代理订阅（以后彻底告别手开代理）
 1. 长按桌面 Gemini 图标 → 点 **「Gemini 设置」**（长按快捷菜单极简，仅保留 **发起新对话** 和 **Gemini 设置**）；
 2. 在 **「网络与专属代理」** 卡片中任选一种方式：
    - **订阅链接导入**：粘贴 `https://` 订阅链接（自动兼容 Clash YAML 与通用 Base64 / `vmess` / `vless` / `trojan` / `ss` / `hy2`，默认开启 **每 7 天自动静默更新**）；
    - **导入 YAML 文件**：选择本地 Clash YAML 配置；
+   > **订阅支持边界**：优先使用机场提供的 **标准 Clash / Mihomo YAML 订阅链接** 或本地 YAML 文件；内置 Base64 / `vmess` / `vless` / `trojan` / `ss` / `hy2` URI 列表转换器已**功能冻结**（仅修崩溃与安全漏洞，不再新增协议或非标参数）。其他协议（如 `tuic`、`anytls`、`wireguard`、`socks5` 等）请先用 subconverter 转为 Clash/Mihomo YAML 后再导入。
 3. 需要指定出口时，随时点 **「节点与测速」** 一键测速并切换；平时保持 `⚡ 自动优选（默认）` 即可。
 
 <details>
@@ -172,7 +173,7 @@ flowchart LR
 <details>
 <summary><b>2. 会不会封 Google 账号？需要开通会员吗？</b></summary>
 
-直连官方原版 `gemini.google.com`，**无任何魔改协议或第三方 API 中转**，与官方浏览器访问完全一致，无额外封号风险；普通免费 Google 账号即可使用，有 Google AI Pro / Ultra 会员则自动解锁更强旗舰模型与更高额度。
+直连官方 `gemini.google.com`，**零第三方 API 中转与协议魔改**，大幅降低非官方客户端常见的风控风险；普通免费 Google 账号即可使用，有 Google AI Pro / Ultra 会员则自动解锁更强旗舰模型与更高额度。
 
 </details>
 

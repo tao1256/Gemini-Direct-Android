@@ -396,10 +396,12 @@ class QuickAskOverlayActivity : Activity() {
         renderModelChip()
         renderMcpState()
         if (modelMenuOpen && modelCatalog.forMode(selectedMode).models.isEmpty()) {
-            modelCatalogLoadTimedOut = false
-            modelMenu.removeCallbacks(modelCatalogLoadTimeoutRunnable)
-            modelMenu.postDelayed(modelCatalogLoadTimeoutRunnable, MODEL_CATALOG_LOAD_TIMEOUT_MS)
-            WebViewPrewarmer.requestModelCatalogRefresh(applicationContext, selectedMode, force = true)
+            if (!isSafeModeEnabled()) {
+                modelCatalogLoadTimedOut = false
+                modelMenu.removeCallbacks(modelCatalogLoadTimeoutRunnable)
+                modelMenu.postDelayed(modelCatalogLoadTimeoutRunnable, MODEL_CATALOG_LOAD_TIMEOUT_MS)
+                WebViewPrewarmer.requestModelCatalogRefresh(applicationContext, selectedMode, force = true)
+            }
         }
         if (modelMenuOpen) renderModelMenuContents()
     }
@@ -501,10 +503,12 @@ class QuickAskOverlayActivity : Activity() {
         modelChipArrow.animate().rotation(if (visible) 180f else 0f).setDuration(150L).start()
         if (visible) {
             if (modelCatalog.forMode(selectedMode).models.isEmpty()) {
-                modelCatalogLoadTimedOut = false
-                modelMenu.removeCallbacks(modelCatalogLoadTimeoutRunnable)
-                modelMenu.postDelayed(modelCatalogLoadTimeoutRunnable, MODEL_CATALOG_LOAD_TIMEOUT_MS)
-                WebViewPrewarmer.requestModelCatalogRefresh(applicationContext, selectedMode, force = true)
+                if (!isSafeModeEnabled()) {
+                    modelCatalogLoadTimedOut = false
+                    modelMenu.removeCallbacks(modelCatalogLoadTimeoutRunnable)
+                    modelMenu.postDelayed(modelCatalogLoadTimeoutRunnable, MODEL_CATALOG_LOAD_TIMEOUT_MS)
+                    WebViewPrewarmer.requestModelCatalogRefresh(applicationContext, selectedMode, force = true)
+                }
             }
             renderModelMenuContents()
             // Cap menu scroll height so soft keyboard + attachment strip can never clip the top off screen.
@@ -563,15 +567,17 @@ class QuickAskOverlayActivity : Activity() {
         renderModelChip()
         renderMcpState()
         if (modelCatalog.forMode(targetMode).models.isEmpty()) {
-            modelCatalogLoadTimedOut = false
-            if (modelMenuOpen) {
-                modelMenu.removeCallbacks(modelCatalogLoadTimeoutRunnable)
-                modelMenu.postDelayed(modelCatalogLoadTimeoutRunnable, MODEL_CATALOG_LOAD_TIMEOUT_MS)
-            }
-            if (MainActivity.isAlive()) {
-                WebViewPrewarmer.requestModelCatalogRefresh(applicationContext, targetMode, force = true)
-            } else {
-                WebViewPrewarmer.requestModelSwitch(applicationContext, selectedMode, "", "", probeAfterSwitch = true)
+            if (!isSafeModeEnabled()) {
+                modelCatalogLoadTimedOut = false
+                if (modelMenuOpen) {
+                    modelMenu.removeCallbacks(modelCatalogLoadTimeoutRunnable)
+                    modelMenu.postDelayed(modelCatalogLoadTimeoutRunnable, MODEL_CATALOG_LOAD_TIMEOUT_MS)
+                }
+                if (MainActivity.isAlive()) {
+                    WebViewPrewarmer.requestModelCatalogRefresh(applicationContext, targetMode, force = true)
+                } else {
+                    WebViewPrewarmer.requestModelSwitch(applicationContext, selectedMode, "", "", probeAfterSwitch = true)
+                }
             }
             if (modelMenuOpen) renderModelMenuContents()
         } else {
@@ -652,6 +658,16 @@ class QuickAskOverlayActivity : Activity() {
         val accentText = ContextCompat.getColor(this, R.color.quick_bar_icon_tint)
 
         modelList.removeAllViews()
+        if (isSafeModeEnabled()) {
+            val safeTv = TextView(this).apply {
+                text = "安全模式已开启，请在主界面切换模型"
+                textSize = 12.5f
+                setTextColor(hintColor)
+                setPadding((4 * d).toInt(), (8 * d).toInt(), (4 * d).toInt(), (8 * d).toInt())
+            }
+            modelList.addView(safeTv)
+            return
+        }
         val bucket = modelCatalog.forMode(selectedMode)
         val models = bucket.models
         if (models.isEmpty()) {
@@ -1171,6 +1187,10 @@ class QuickAskOverlayActivity : Activity() {
         if (item.preuploadKey > 0L) {
             WebViewPrewarmer.cancelPreupload(item.preuploadKey)
             item.preuploadKey = -1L
+        }
+        if (isSafeModeEnabled()) {
+            item.preuploadKey = -1L
+            return
         }
         item.preuploadKey = WebViewPrewarmer.enqueuePreupload(
             context = applicationContext,

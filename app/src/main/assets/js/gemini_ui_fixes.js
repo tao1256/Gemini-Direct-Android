@@ -1,11 +1,175 @@
+/* AUTO-GENERATED FILE — DO NOT EDIT DIRECTLY!
+ * Source modules: app/src/main/js-src/gemini_ui_fixes/*.js
+ * Rebuild with:   python3 scripts/build-js.py
+ * Verify with:    python3 scripts/build-js.py --check
+ */
 (function () {
   'use strict';
 
+// === MODULE: 01_registry_and_state.js ===
   // Only the top-level Gemini page. Never runs in iframes, popups, or sign-in/consent pages.
   if (window.top !== window) return;
   if (location.hostname !== 'gemini.google.com') return;
   if (window.__geminiUiFixesInstalled) return;
   window.__geminiUiFixesInstalled = true;
+
+  // ── Semantic DOM selector registry (read-only by convention, ES5 only) ──
+  var DOM_REG = {
+    // 1. History messages & excluded containers
+    HISTORY_EXCLUDE: 'user-query, model-response, .conversation-container, header, nav, mat-sidenav',
+    CHAT_BUTTON_EXCLUDE: 'bard-sidenav, side-navigation, .cdk-overlay-pane, [role="dialog"], [role="alertdialog"], mat-dialog-container, dialog, [aria-label="对话"], [aria-label="Chat"], model-response, user-query, .conversation-container',
+
+    // 2. Dialogs & backdrops (MF-06: two red lines, never mix!)
+    // 2a. For hasBlockingDialog() only: NEVER add backdrops; MUST include dialog[open] and mcp-permission
+    BLOCKING_DIALOG: '[role="dialog"], [role="alertdialog"], mat-dialog-container, dialog[open], mcp-permission',
+    // 2b. For hasOpenModal() only
+    MODAL_FAST_SELECTOR: '[role="dialog"], [role="alertdialog"], mat-dialog-container, dialog[open], [data-base-ui-backdrop], .cdk-overlay-backdrop-showing, .mat-drawer-backdrop.mat-drawer-shown',
+    MODAL_DIALOG: '[role="dialog"], [role="alertdialog"], mat-dialog-container, dialog[open]',
+    MODAL_BACKDROP: '[data-base-ui-backdrop], .cdk-overlay-backdrop-showing, .mat-drawer-backdrop.mat-drawer-shown',
+    OVERLAY_PANE: '.cdk-overlay-pane',
+
+    // 3. Conversation, composer & scroll containers
+    CONVERSATION_MARKER: '[aria-label="你"], [aria-label="You"], user-query, model-response, .conversation-container',
+    FIRST_BUBBLE: '[aria-label="你"], [aria-label="You"], user-query, .user-query-container, .conversation-container',
+    CHAT_CONTAINER: '[aria-label="对话"], [aria-label="Chat"]',
+    COMPOSER_SCOPE: 'input-area-v2, .input-area, [data-gemini-ios-dock="1"], [data-gemini-ios-composer="1"]',
+    COMPOSER_SCOPE_NO_DOCK: 'input-area-v2, .input-area, [data-gemini-ios-composer="1"]',
+    COMPOSER_EDITOR: 'rich-textarea div[contenteditable="true"], div[contenteditable="true"][role="textbox"], textarea[aria-label*="Gemini"], textarea',
+    COMPOSER_NODE: 'rich-textarea, [data-gemini-ios-composer="1"], .input-area, input-area-v2, .text-input-field',
+    COMPOSER_NODE_EDITABLE: 'div[contenteditable="true"], textarea',
+    MAIN_SCROLL_CONTAINERS: [
+      'infinite-scroller',
+      '[data-test-id="chat-history-container"]',
+      'main',
+      'chat-window-content'
+    ],
+
+    // 4. Attachment detection (SF-02: semantic layers; never merge the 5 different thresholds)
+    // 4a. Base preview nodes
+    ATTACHMENT_PREVIEW_BASE: [
+      'img[src^="blob:"]',
+      'img[src^="data:"]',
+      'file-preview',
+      'file-preview-container',
+      'uploader-file-preview',
+      'uploader-file-preview-container',
+      'xap-file-preview',
+      '[data-test-id*="file-preview"]',
+      '[data-test-id*="image-preview"]',
+      '[class*="file-preview"]',
+      '[class*="upload-preview"]'
+    ].join(', '),
+    // 4b. Container extra (only countAttachmentMarkers uses this)
+    ATTACHMENT_CONTAINER_EXTRA: '[data-test-id*="attachment"]',
+    // 4c. Remove buttons
+    ATTACHMENT_REMOVE_BTN: [
+      'button[aria-label*="移除"]',
+      'button[aria-label*="删除"]',
+      'button[aria-label*="Remove"]',
+      'button[aria-label*="Delete"]',
+      'button[aria-label*="取消上传"]',
+      'button[aria-label*="Cancel upload"]'
+    ].join(', '),
+    ATTACHMENT_CANCEL_EXTRA: 'button[aria-label*="取消"]',
+    // 4d. Upload progress indicators
+    PROGRESS_SPINNER: '[role="progressbar"], mat-progress-spinner, mat-spinner, mat-progress-bar, [aria-busy="true"], [data-test-id*="uploading"], [data-test-id*="spinner"]',
+
+    // 5. Generating & protected nodes (MF-07: 20/20 identical to original)
+    STOP_GENERATING_BTN: 'button[aria-label*="停止"], button[aria-label*="Stop"], [data-test-id*="stop"]',
+    PROTECTED_NODES: [
+      'model-response',
+      'user-query',
+      '.conversation-container',
+      '.query-text',
+      'rich-textarea',
+      '.input-area',
+      'input-area-v2',
+      '.text-input-field',
+      '.mdc-dialog',
+      '[role="dialog"]',
+      '[role="alertdialog"]',
+      'mat-dialog-container',
+      '.cdk-overlay-pane',
+      'tool-select-button',
+      'model-selector',
+      'bard-sidenav',
+      'side-navigation',
+      'mcp-permission',
+      '[data-test-id*="mcp"]',
+      '[class*="mcp-"]'
+    ],
+
+    // 6. Shared guard/dialog exclusion helpers
+    DIALOG_EXCLUDE: '[role="dialog"], [role="alertdialog"], mat-dialog-container, mcp-permission',
+    DIALOG_EXCLUDE_MCP: '[role="dialog"], [role="alertdialog"], mat-dialog-container, mcp-permission, [data-test-id*="mcp"]',
+    FILE_INPUT_EXCLUDE: 'header, nav, #gb, [role="dialog"], [role="alertdialog"], mat-dialog-container',
+    MENU_ITEM: '[role="menuitem"], .cdk-overlay-pane button, [role="menu"] button'
+  };
+
+  var I18N_REG = {
+    PROTECTED_TEXT: /(允许|拒绝|MCP|Allow|Deny|permission|mcp)/i,
+    NON_SEND_BTN: /(允许|拒绝|Allow|Deny|停止|Stop|麦克风|语音|Mic|Voice|上传|添加|输入菜单|Upload|Add|Attach)/i,
+    ACTION_ATTACH: /(上传|添加|文件|附件|图片|Upload|Add|Attach|file|plus)/i,
+    ACTION_VOICE: /(麦克风|语音|录音|口述|Mic|Voice|Microphone|Dictate)/i,
+    MCP_CLOSE_EXCLUDE: /(允许|拒绝|Allow|Deny|Send|发送)/i,
+    MODEL_ICON_WORDS: /^(expand_more|expand_less|keyboard_arrow_down|keyboard_arrow_up|arrow_drop_down|arrow_back|chevron_right|chevron_left|check|auto_awesome|bolt|psychology|sparkles|neurology|code|workspace_premium|memory|speed|tune)$/i,
+    MODEL_BADGE_WORDS: /^(新|New|Beta|Preview|实验|Experimental)$/i,
+    KNOWN_MODEL_NAME: /^(自动|快速|思考|推理|极速|Auto|Fast|Thinking|Pro|Ultra|Flash|Helium|Neon|Carbon|Hydrogen|Deep\s*Research|Gemini\s*[\d.]+[\w\s.-]*)$/i,
+    KNOWN_THINKING_NAME: /^(最小|极低|低|中|高|极高|Minimal|Low|Medium|High|Max)$/i,
+    SEND_HINT: /(发送|提交|Send|Submit)/i,
+    NON_COMPOSER_ACTION: /(允许|拒绝|Allow|Deny|发送|Send|停止|Stop)/i,
+    MCP_MENTION_EXCLUDE: /(允许|拒绝|始终|Allow|Deny|Always|Send|发送)/i
+  };
+
+  // Unique history-node predicate (replaces four duplicated copies).
+  function isInsideHistory(el) {
+    return !!(el && el.closest && el.closest(DOM_REG.HISTORY_EXCLUDE));
+  }
+
+  // ── Minimal route-level self-healing circuit breaker (MF-08 + SF-07) ──
+  var MODULE_HEALTH = {}; // { [key]: { fails: 0, pausedUntil: 0, lastErr: '' } }
+  var moduleHealth = MODULE_HEALTH;
+  var MODULE_TRIP_THRESHOLD = 5;
+  var MODULE_COOLDOWN_MS = 60000;
+
+  function safeModuleRun(key, fn, fallbackVal) {
+    var st = MODULE_HEALTH[key];
+    var now = Date.now();
+    if (st && st.pausedUntil > now) return fallbackVal;
+    try {
+      var res = fn();
+      if (st && (st.fails > 0 || st.pausedUntil > 0)) {
+        st.fails = 0;
+        st.pausedUntil = 0;
+      }
+      return res;
+    } catch (e) {
+      if (!st) {
+        st = { fails: 0, pausedUntil: 0, lastErr: '' };
+        MODULE_HEALTH[key] = st;
+      }
+      st.fails += 1;
+      st.lastErr = String((e && e.message) || e).slice(0, 120);
+      if (st.fails >= MODULE_TRIP_THRESHOLD) {
+        st.pausedUntil = now + MODULE_COOLDOWN_MS;
+      }
+      return fallbackVal;
+    }
+  }
+
+  function runGuarded(name, fn, fallbackVal) {
+    return safeModuleRun(name, fn, fallbackVal);
+  }
+
+  function resetModuleCircuitsOnRouteChange() {
+    for (var k in MODULE_HEALTH) {
+      if (Object.prototype.hasOwnProperty.call(MODULE_HEALTH, k)) {
+        MODULE_HEALTH[k].fails = 0;
+        MODULE_HEALTH[k].pausedUntil = 0;
+        MODULE_HEALTH[k].lastErr = '';
+      }
+    }
+  }
 
   var STYLE_ID = 'gemini-ui-fixes-style';
   var AMBIENT_ID = 'gemini-ios-ambient-layer';
@@ -78,6 +242,16 @@
   var cachedIsGenerating = false;
   var appliedTopTargets = [];
   var clipState = { status: 'init' };
+  // Cross-module shared state (single declaration shared by all split modules).
+  var touchActive = false;
+  var flattenMissCount = 0;
+  var flattenHitCount = 0;
+  var lastChipLabel = '';
+  var modalWatchTimer = 0;
+  var domPassDeferred = false;
+  var raf = window.requestAnimationFrame
+    ? window.requestAnimationFrame.bind(window)
+    : function (cb) { return setTimeout(cb, 16); };
 
   function resetFlattenBudget() {
     homeFlattenedPath = '';
@@ -144,9 +318,9 @@
     lastChipLabel = '';
     syncMcpChip();
   };
-
+// === MODULE: 02_upload_and_preupload.js ===
   /** Prefills a prompt (and optional staged file attachments) from Quick-Ask overlay; auto-sends ONLY when user explicitly submitted non-empty text AND attachment (if any) confirmed present. */
-  window.__geminiPrefillPrompt = function (text, mountMcp, autoFocus, autoSend, hasAttach, hasInjectedFiles, preuploadedCount, targetModel, targetThinking, targetMode) {
+  function implPrefillPrompt(text, mountMcp, autoFocus, autoSend, hasAttach, hasInjectedFiles, preuploadedCount, targetModel, targetThinking, targetMode) {
     wakeFromIdle();
     var myRunToken = ++prefillRunToken;
     var startPath = location.pathname || '';
@@ -166,15 +340,11 @@
     if (!promptText && !wantsMcp && !wantsFocus && !wantsAttach && preuploaded <= 0) return;
 
     function getComposerDockScope() {
-      var area = document.querySelector('input-area-v2, .input-area, [data-gemini-ios-dock="1"], [data-gemini-ios-composer="1"]');
+      var area = document.querySelector(DOM_REG.COMPOSER_SCOPE);
       if (area && area.isConnected) return area;
       if (markedDock && markedDock.isConnected) return markedDock;
       if (markedComposer && markedComposer.isConnected) return markedComposer.parentElement || markedComposer;
       return document;
-    }
-
-    function isInsideChatHistory(el) {
-      return !!(el && el.closest && el.closest('user-query, model-response, .conversation-container, header, nav, mat-sidenav'));
     }
 
     function countAttachmentMarkers() {
@@ -183,36 +353,32 @@
       function addUnique(nodes) {
         for (var i = 0; i < nodes.length; i++) {
           var n = nodes[i];
-          if (!n || isInsideChatHistory(n) || seen.indexOf(n) !== -1) continue;
+          if (!n || isInsideHistory(n) || seen.indexOf(n) !== -1) continue;
           var r = n.getBoundingClientRect();
           if (r.width < 8 || r.height < 8) continue;
           seen.push(n);
         }
       }
-      var scopedSel = 'img[src^="blob:"], img[src^="data:"], img[src*="googleusercontent"], ' +
-        'button[aria-label*="移除"], button[aria-label*="删除"], button[aria-label*="Remove"], button[aria-label*="Delete"], ' +
-        'button[aria-label*="取消"], [data-test-id*="file-preview"], [data-test-id*="image-preview"], ' +
-        '[data-test-id*="attachment"], [class*="file-preview"], [class*="upload-preview"], ' +
-        'file-preview, file-preview-container, uploader-file-preview, uploader-file-preview-container, xap-file-preview';
+      var scopedSel = DOM_REG.ATTACHMENT_PREVIEW_BASE + ', ' +
+        DOM_REG.ATTACHMENT_REMOVE_BTN + ', ' +
+        DOM_REG.ATTACHMENT_CANCEL_EXTRA + ', ' +
+        DOM_REG.ATTACHMENT_CONTAINER_EXTRA + ', ' +
+        'img[src*="googleusercontent"]';
       addUnique(scope.querySelectorAll(scopedSel));
       if (scope !== document) {
         // Also catch file-preview trays & blob thumbnails rendered as a sibling directly above input-area
-        var globalChips = document.querySelectorAll(
-          'uploader-file-preview, uploader-file-preview-container, file-preview, file-preview-container, xap-file-preview, ' +
-          '[data-test-id*="file-preview"], [data-test-id*="image-preview"], [class*="file-preview"], [class*="upload-preview"], ' +
-          'img[src^="blob:"], img[src^="data:"]'
-        );
+        var globalChips = document.querySelectorAll(DOM_REG.ATTACHMENT_PREVIEW_BASE);
         addUnique(globalChips);
       }
       return seen.length;
     }
 
     function isUploadInProgress() {
-      var sel = '[role="progressbar"], mat-progress-spinner, mat-spinner, mat-progress-bar, [aria-busy="true"], [data-test-id*="uploading"], [data-test-id*="spinner"]';
+      var sel = DOM_REG.PROGRESS_SPINNER;
       var bars = document.querySelectorAll(sel);
       for (var i = 0; i < bars.length; i++) {
         var b = bars[i];
-        if (!b || isInsideChatHistory(b)) continue;
+        if (!b || isInsideHistory(b)) continue;
         var r = b.getBoundingClientRect();
         if (r.width > 4 && r.height > 4) return true;
       }
@@ -228,13 +394,13 @@
         var b = btns[i];
         if (!b || b.id === MCP_CHIP_ID) continue;
         // Strict safety redline: never touch permission/consent dialogs
-        if (b.closest('[role="dialog"], [role="alertdialog"], mat-dialog-container, mcp-permission, [data-test-id*="mcp"]')) continue;
+        if (b.closest(DOM_REG.DIALOG_EXCLUDE_MCP)) continue;
         if (b.disabled || b.getAttribute('aria-disabled') === 'true') continue;
         var r = b.getBoundingClientRect();
         if (r.width < 24 || r.height < 24) continue;
         var label = ((b.getAttribute('aria-label') || '') + ' ' + (b.getAttribute('mattooltip') || '') + ' ' + (b.getAttribute('data-test-id') || '') + ' ' + (b.textContent || '')).trim();
-        if (/(允许|拒绝|Allow|Deny|停止|Stop|麦克风|语音|Mic|Voice|上传|添加|输入菜单|Upload|Add|Attach)/i.test(label)) continue;
-        if (/(发送|提交|Send|Submit)/i.test(label)) return b;
+        if (I18N_REG.NON_SEND_BTN.test(label)) continue;
+        if (I18N_REG.SEND_HINT.test(label)) return b;
         if (compRect && r.right >= compRect.right - 72 && r.width <= 64 && r.height <= 64) {
           fallbackRight = b;
         }
@@ -338,7 +504,7 @@
         for (var i = 0; i < items.length; i++) {
           var el = items[i];
           if (!el || el.id === MCP_CHIP_ID) continue;
-          if (el.closest('[role="dialog"], [role="alertdialog"], mat-dialog-container, mcp-permission')) continue;
+          if (el.closest(DOM_REG.DIALOG_EXCLUDE)) continue;
           var r = el.getBoundingClientRect();
           if (r.width < 40 || r.height < 18) continue;
           var t = (el.textContent || '').replace(/\s+/g, ' ').trim();
@@ -405,8 +571,8 @@
 
         function isCompatibleFileInput(inp, files) {
           if (!inp || inp.disabled) return false;
-          if (isInsideChatHistory(inp)) return false;
-          if (inp.closest('header, nav, #gb, [role="dialog"], [role="alertdialog"], mat-dialog-container')) return false;
+          if (isInsideHistory(inp)) return false;
+          if (inp.closest(DOM_REG.FILE_INPUT_EXCLUDE)) return false;
           if (files.length > 1 && !inp.multiple) return false;
           var hasNonImage = false;
           for (var k = 0; k < files.length; k++) {
@@ -611,14 +777,20 @@
       }
       tryFill();
     }
-  };
+  }
+  function guardedPrefillPrompt() {
+    try {
+      return implPrefillPrompt.apply(null, arguments);
+    } catch (e) {}
+  }
+  window.__geminiPrefillPrompt = guardedPrefillPrompt;
 
   /**
    * Silently pre-uploads staged file(s) from `window.__webminiPreuploadBuffers[uploadToken]` into Gemini's composer
    * while the user is still typing in QuickAskOverlayActivity, reporting deterministic completion
    * via `window.AndroidBridge.onPreuploadResult(token, ok)`.
    */
-  window.__geminiPreuploadFiles = function (uploadToken) {
+  function implPreuploadFiles(uploadToken) {
     function notify(ok) {
       try {
         if (window.AndroidBridge && window.AndroidBridge.onPreuploadResult) {
@@ -663,15 +835,8 @@
       return;
     }
 
-    function isInsideHistory(el) {
-      return !!(el && el.closest && el.closest('user-query, model-response, .conversation-container, header, nav, mat-sidenav'));
-    }
-
     function countPreuploadMarkers() {
-      var sel = 'img[src^="blob:"], img[src^="data:"], ' +
-        'button[aria-label*="移除"], button[aria-label*="删除"], button[aria-label*="Remove"], button[aria-label*="Delete"], ' +
-        'file-preview, file-preview-container, uploader-file-preview, uploader-file-preview-container, xap-file-preview, ' +
-        '[data-test-id*="file-preview"], [data-test-id*="image-preview"], [class*="file-preview"], [class*="upload-preview"]';
+      var sel = DOM_REG.ATTACHMENT_PREVIEW_BASE + ', ' + DOM_REG.ATTACHMENT_REMOVE_BTN;
       var nodes = document.querySelectorAll(sel);
       var count = 0;
       for (var k = 0; k < nodes.length; k++) {
@@ -684,7 +849,7 @@
     }
 
     function isPreuploadSpinning() {
-      var bars = document.querySelectorAll('[role="progressbar"], mat-progress-spinner, mat-spinner, mat-progress-bar, [aria-busy="true"]');
+      var bars = document.querySelectorAll(DOM_REG.PROGRESS_SPINNER);
       for (var k = 0; k < bars.length; k++) {
         var b = bars[k];
         if (!b || isInsideHistory(b)) continue;
@@ -706,7 +871,7 @@
       }
       function isOk(inp) {
         if (!inp || inp.disabled || isInsideHistory(inp)) return false;
-        if (inp.closest('header, nav, #gb, [role="dialog"], [role="alertdialog"], mat-dialog-container')) return false;
+        if (inp.closest(DOM_REG.FILE_INPUT_EXCLUDE)) return false;
         if (files.length > 1 && !inp.multiple) return false;
         var acc = (inp.getAttribute('accept') || '').trim().toLowerCase();
         if (hasNonImage && acc && acc.indexOf('*/*') === -1) {
@@ -723,7 +888,7 @@
         }
         return true;
       }
-      var area = document.querySelector('input-area-v2, .input-area, [data-gemini-ios-dock="1"], [data-gemini-ios-composer="1"]');
+      var area = document.querySelector(DOM_REG.COMPOSER_SCOPE);
       if (area && area.isConnected) {
         var scoped = area.querySelectorAll('input[type="file"]');
         for (var s = 0; s < scoped.length; s++) {
@@ -791,14 +956,26 @@
       setTimeout(checkAttach, 140);
     }
     tryStart();
-  };
+  }
+  function guardedPreuploadFiles(uploadToken) {
+    try {
+      return implPreuploadFiles(uploadToken);
+    } catch (e) {
+      try {
+        if (window.AndroidBridge && window.AndroidBridge.onPreuploadResult) {
+          window.AndroidBridge.onPreuploadResult(uploadToken, false);
+        }
+      } catch (e2) {}
+    }
+  }
+  window.__geminiPreuploadFiles = guardedPreuploadFiles;
 
   /**
    * Cancels / removes a previously pre-uploaded attachment from Gemini's composer when the user
    * taps to edit or delete it in QuickAskOverlayActivity, confirming removal via
    * `window.AndroidBridge.onPreuploadRemoved(removeToken, ok)`.
    */
-  window.__geminiRemovePreuploadedFile = function (removeToken, fileName, clearAll) {
+  function implRemovePreuploadedFile(removeToken, fileName, clearAll) {
     function notify(ok) {
       try {
         if (window.AndroidBridge && window.AndroidBridge.onPreuploadRemoved) {
@@ -807,18 +984,14 @@
       } catch (e) {}
     }
 
-    function isInsideHistory(el) {
-      return !!(el && el.closest && el.closest('user-query, model-response, .conversation-container, header, nav, mat-sidenav'));
-    }
-
     function findRemoveButtons() {
-      var sel = 'button[aria-label*="移除"], button[aria-label*="删除"], button[aria-label*="Remove"], button[aria-label*="Delete"], button[aria-label*="取消上传"], button[aria-label*="Cancel upload"]';
+      var sel = DOM_REG.ATTACHMENT_REMOVE_BTN;
       var nodes = document.querySelectorAll(sel);
       var out = [];
       for (var i = 0; i < nodes.length; i++) {
         var b = nodes[i];
         if (!b || b.id === MCP_CHIP_ID || isInsideHistory(b)) continue;
-        if (b.closest('[role="dialog"], [role="alertdialog"], mat-dialog-container, mcp-permission')) continue;
+        if (b.closest(DOM_REG.DIALOG_EXCLUDE)) continue;
         var r = b.getBoundingClientRect();
         if (r.width < 12 || r.height < 12) continue;
         out.push(b);
@@ -838,10 +1011,7 @@
     }
 
     function hasAnyPreviewOrSpinner() {
-      var sel = '[role="progressbar"], mat-progress-spinner, mat-spinner, mat-progress-bar, [aria-busy="true"], ' +
-        'img[src^="blob:"], img[src^="data:"], ' +
-        'file-preview, file-preview-container, uploader-file-preview, uploader-file-preview-container, xap-file-preview, ' +
-        '[data-test-id*="file-preview"], [data-test-id*="image-preview"], [class*="file-preview"], [class*="upload-preview"]';
+      var sel = DOM_REG.ATTACHMENT_PREVIEW_BASE + ', ' + DOM_REG.PROGRESS_SPINNER;
       var nodes = document.querySelectorAll(sel);
       for (var i = 0; i < nodes.length; i++) {
         var nd = nodes[i];
@@ -897,10 +1067,22 @@
       else notify(false);
     }
     setTimeout(verifyGone, 120);
-  };
+  }
+  function guardedRemovePreuploadedFile(removeToken, fileName, clearAll) {
+    try {
+      return implRemovePreuploadedFile(removeToken, fileName, clearAll);
+    } catch (e) {
+      try {
+        if (window.AndroidBridge && window.AndroidBridge.onPreuploadRemoved) {
+          window.AndroidBridge.onPreuploadRemoved(removeToken, false);
+        }
+      } catch (e2) {}
+    }
+  }
+  window.__geminiRemovePreuploadedFile = guardedRemovePreuploadedFile;
 
   /** Triggers Gemini's official composer "+" (attach) or "🎤" (voice) button from the Home-Screen Widget. */
-  window.__geminiTriggerComposerAction = function (action) {
+  function implTriggerComposerAction(action) {
     wakeFromIdle();
     if (action !== 'attach' && action !== 'voice') return;
     var tries = 0;
@@ -917,15 +1099,15 @@
       for (var i = 0; i < btns.length; i++) {
         var b = btns[i];
         if (!b || b.id === MCP_CHIP_ID) continue;
-        if (b.closest('[role="dialog"], [role="alertdialog"], mat-dialog-container, mcp-permission, [data-test-id*="mcp"]')) continue;
+        if (b.closest(DOM_REG.DIALOG_EXCLUDE_MCP)) continue;
         if (b.disabled || b.getAttribute('aria-disabled') === 'true') continue;
         var r = b.getBoundingClientRect();
         if (r.width < 22 || r.height < 22 || r.width > 80) continue;
         var label = ((b.getAttribute('aria-label') || '') + ' ' + (b.getAttribute('mattooltip') || '') + ' ' + (b.getAttribute('data-test-id') || '') + ' ' + (b.textContent || '')).trim();
-        if (/(允许|拒绝|Allow|Deny|发送|Send|停止|Stop)/i.test(label)) continue;
+        if (I18N_REG.NON_COMPOSER_ACTION.test(label)) continue;
 
         if (action === 'attach') {
-          if (/(上传|添加|文件|附件|图片|Upload|Add|Attach|file|plus)/i.test(label)) {
+          if (I18N_REG.ACTION_ATTACH.test(label)) {
             matched = b;
             break;
           }
@@ -933,7 +1115,7 @@
             fallbackLeft = b;
           }
         } else if (action === 'voice') {
-          if (/(麦克风|语音|说话|Microphone|Voice|Dictat|Mic)/i.test(label)) {
+          if (I18N_REG.ACTION_VOICE.test(label)) {
             matched = b;
             break;
           }
@@ -951,7 +1133,13 @@
       if (tries < 25) setTimeout(tryTrigger, 200);
     }
     tryTrigger();
-  };
+  }
+  function guardedTriggerComposerAction(action) {
+    try {
+      return implTriggerComposerAction(action);
+    } catch (e) {}
+  }
+  window.__geminiTriggerComposerAction = guardedTriggerComposerAction;
 
   /**
    * Called by MainActivity.onStop() when background local reminders are enabled.
@@ -972,32 +1160,12 @@
     startBgWatcher();
     return true;
   };
-
-  var PROTECTED_SELECTORS = [
-    'model-response',
-    'user-query',
-    '.conversation-container',
-    '.query-text',
-    'rich-textarea',
-    '.input-area',
-    'input-area-v2',
-    '.text-input-field',
-    '.mdc-dialog',
-    '[role="dialog"]',
-    '[role="alertdialog"]',
-    'mat-dialog-container',
-    '.cdk-overlay-pane',
-    'tool-select-button',
-    'model-selector',
-    'bard-sidenav',
-    'side-navigation',
-    'mcp-permission',
-    '[data-test-id*="mcp"]',
-    '[class*="mcp-"]'
-  ];
+// === MODULE: 03_theme_and_layout.js ===
+  /* module-local aliases into DOM_REG / I18N_REG */
+  var PROTECTED_SELECTORS = DOM_REG.PROTECTED_NODES;
 
   var PROTECTED_SELECTOR_STR = PROTECTED_SELECTORS.join(', ');
-  var PROTECTED_TEXT = /(允许|拒绝|MCP|Allow|Deny|permission|mcp)/i;
+  var PROTECTED_TEXT = I18N_REG.PROTECTED_TEXT;
 
   function isProtected(el) {
     if (!el || el.nodeType !== 1) return true;
@@ -1022,7 +1190,7 @@
   function isConversationPage() {
     var p = location.pathname || '';
     if (/^\/(?:u\/\d+\/)?(?:app|gem\/[^/]+)\/[^/]+/i.test(p)) return true;
-    if (document.querySelector('[aria-label="你"], [aria-label="You"], user-query, model-response, .conversation-container')) return true;
+    if (document.querySelector(DOM_REG.CONVERSATION_MARKER)) return true;
     return false;
   }
 
@@ -1070,7 +1238,6 @@
     if (root && root.getAttribute(name) !== value) root.setAttribute(name, value);
   }
 
-  var touchActive = false;
 
   /**
    * Only user-driven scrolls (finger down, and the fling that continues from it)
@@ -1156,7 +1323,7 @@
     if (hasBlockingDialog()) return;
     var vw = window.innerWidth;
     if (!vw) return;
-    var nodes = document.querySelectorAll('.cdk-overlay-pane, [role="menu"], .mat-mdc-menu-panel, mat-menu-panel');
+    var nodes = document.querySelectorAll(DOM_REG.OVERLAY_PANE + ', [role="menu"], .mat-mdc-menu-panel, mat-menu-panel');
     if (!nodes.length) return;
     var seen = [];
     for (var i = 0; i < nodes.length; i++) {
@@ -1188,12 +1355,11 @@
   }
 
   // ── 3. Clear leftover scroll lock when no modal/drawer is open ───────────
-  var MAIN_SCROLL_CONTAINERS = [
-    'html', 'body', 'infinite-scroller', '.main-content', '.conversation-container', 'chat-window'
-  ];
+  var MAIN_SCROLL_CONTAINERS = DOM_REG.MAIN_SCROLL_CONTAINERS.concat([
+    'html', 'body', '.main-content', '.conversation-container', 'chat-window'
+  ]);
 
-  var MODAL_FAST_SELECTOR =
-    '[role="dialog"], [role="alertdialog"], mat-dialog-container, dialog[open], [data-base-ui-backdrop], .cdk-overlay-backdrop-showing, .mat-drawer-backdrop.mat-drawer-shown';
+  var MODAL_FAST_SELECTOR = DOM_REG.MODAL_FAST_SELECTOR;
 
   function isSidenavOpen() {
     var nav = (markedSidenav && markedSidenav.isConnected)
@@ -1240,7 +1406,7 @@
   function hasOpenModal() {
     // Fast O(1) negative path: 99% of passes have zero dialogs or backdrops in the DOM.
     if (!document.querySelector(MODAL_FAST_SELECTOR)) return false;
-    var dialogs = document.querySelectorAll('[role="dialog"], [role="alertdialog"], mat-dialog-container, dialog[open]');
+    var dialogs = document.querySelectorAll(DOM_REG.MODAL_DIALOG);
     for (var i = 0; i < dialogs.length; i++) {
       var d = dialogs[i];
       if (!d || (d.closest && d.closest('[hidden], [aria-hidden="true"], [data-closed]'))) continue;
@@ -1254,7 +1420,7 @@
       return false;
     }
     var menuVisible = hasVisibleMenuInDom();
-    var backdrops = document.querySelectorAll('[data-base-ui-backdrop], .cdk-overlay-backdrop-showing, .mat-drawer-backdrop.mat-drawer-shown');
+    var backdrops = document.querySelectorAll(DOM_REG.MODAL_BACKDROP);
     for (var j = 0; j < backdrops.length; j++) {
       var b = backdrops[j];
       if (!b || (b.closest && b.closest('[hidden], [aria-hidden="true"], [data-closed]'))) continue;
@@ -1321,14 +1487,12 @@
   }
 
   function findFirstBubble() {
-    var known = document.querySelector(
-      '[aria-label="你"], [aria-label="You"], user-query, .user-query-container, .conversation-container'
-    );
+    var known = document.querySelector(DOM_REG.FIRST_BUBBLE);
     if (known) {
       var kr = known.getBoundingClientRect();
       if (kr.height > 10 && kr.bottom > 20) return known;
     }
-    var chatBox = document.querySelector('[aria-label="对话"], [aria-label="Chat"]');
+    var chatBox = document.querySelector(DOM_REG.CHAT_CONTAINER);
     if (chatBox) {
       var turn = chatBox.querySelector('div[id]');
       if (turn && turn.getBoundingClientRect().height > 20) return turn;
@@ -1553,8 +1717,6 @@
    * then stops scanning completely on this route (0% ongoing DOM/layout cost).
    */
   var lastFlattenAt = 0;
-  var flattenMissCount = 0;
-  var flattenHitCount = 0;
   function flattenHarshHomeBlueBg(isChatArg) {
     var isChat = isChatArg === undefined ? isConversationPage() : isChatArg;
     var isDark = lastReportedDark !== false;
@@ -1652,8 +1814,7 @@
     resetFlattenBudget();
   }
 
-  var CHAT_BUTTON_EXCLUDE =
-    'bard-sidenav, side-navigation, .cdk-overlay-pane, [role="dialog"], [role="alertdialog"], mat-dialog-container, dialog, [aria-label="对话"], [aria-label="Chat"], model-response, user-query, .conversation-container';
+  var CHAT_BUTTON_EXCLUDE = DOM_REG.CHAT_BUTTON_EXCLUDE;
 
   /**
    * Tags composer pill, bottom dock, and ONLY top-bar circular buttons.
@@ -1759,8 +1920,8 @@
     if (!el || el.nodeType !== 1) return false;
     try {
       return !!(
-        el.closest('rich-textarea, [data-gemini-ios-composer="1"], .input-area, input-area-v2, .text-input-field') ||
-        el.matches('div[contenteditable="true"], textarea')
+        el.closest(DOM_REG.COMPOSER_NODE) ||
+        el.matches(DOM_REG.COMPOSER_NODE_EDITABLE)
       );
     } catch (e) {
       return false;
@@ -1803,7 +1964,6 @@
     }
   }
 
-  var modalWatchTimer = 0;
 
   function syncAmbientClasses(isChatArg) {
     var root = document.documentElement;
@@ -1873,6 +2033,7 @@
       powerSaver: effectivePowerSaver(), isIdle: isIdle, isScrolling: isScrolling,
       composerTagged: !!markedComposer, flattenedCount: flattenedBlueNodes.length,
       vw: vw, vh: window.innerHeight, themeDark: lastReportedDark, clip: clipState,
+      moduleHealth: MODULE_HEALTH,
       bubble: null, ancestors: []
     };
     var b = findFirstBubble();
@@ -2284,11 +2445,10 @@
   }
 
   // ── 6b. Click-to-Mount "@我的电脑" Minimal Pill + Background Event Watcher ──
+// === MODULE: 04_mcp_and_dialogs.js ===
   function findComposerEditor() {
     if (markedEditor && isElementLayoutVisible(markedEditor)) return markedEditor;
-    var candidates = document.querySelectorAll(
-      'rich-textarea div[contenteditable="true"], div[contenteditable="true"][role="textbox"], textarea[aria-label*="Gemini"], textarea'
-    );
+    var candidates = document.querySelectorAll(DOM_REG.COMPOSER_EDITOR);
     var picked = null;
     for (var i = 0; i < candidates.length; i++) {
       if (isElementLayoutVisible(candidates[i])) {
@@ -2350,13 +2510,13 @@
     for (var i = 0; i < items.length; i++) {
       var el = items[i];
       if (!el || el.id === MCP_CHIP_ID) continue;
-      if (el.closest('[role="dialog"], [role="alertdialog"], mat-dialog-container, mcp-permission, [data-test-id*="mcp"]')) continue;
+      if (el.closest(DOM_REG.DIALOG_EXCLUDE_MCP)) continue;
       var rect = el.getBoundingClientRect();
       if (rect.width < 40 || rect.height < 18) continue;
       var txt = (el.textContent || '').replace(/\s+/g, ' ').trim();
       if (!txt || txt.length > 180) continue;
       // Strict safety redline: never touch permission/consent/send buttons
-      if (/(允许|拒绝|始终|Allow|Deny|Always|Send|发送)/i.test(txt)) continue;
+      if (I18N_REG.MCP_MENTION_EXCLUDE.test(txt)) continue;
       var firstToken = txt.split(/\s+/)[0];
       if (txt === MCP_CONNECTOR_NAME || txt === '@' + MCP_CONNECTOR_NAME ||
           firstToken === MCP_CONNECTOR_NAME || firstToken === '@' + MCP_CONNECTOR_NAME) {
@@ -2493,9 +2653,9 @@
         if (!en || en.id === MCP_CHIP_ID || editor.contains(en)) continue;
         var eTxt = normalizeMentionText(en.textContent);
         if (eTxt.indexOf(MCP_CONNECTOR_NAME) === -1 || eTxt.length > 40) continue;
-        if (/(允许|拒绝|始终|Allow|Deny|Always|Send|发送)/i.test(eTxt)) continue;
+        if (I18N_REG.MCP_MENTION_EXCLUDE.test(eTxt)) continue;
         var closeBtn = en.querySelector('button[aria-label*="移除"], button[aria-label*="删除"], button[aria-label*="取消"], button[aria-label*="Remove"], button[aria-label*="Clear"], button');
-        if (closeBtn && !/(允许|拒绝|Allow|Deny|Send|发送)/i.test(closeBtn.getAttribute('aria-label') || closeBtn.textContent || '')) {
+        if (closeBtn && !I18N_REG.MCP_CLOSE_EXCLUDE.test(closeBtn.getAttribute('aria-label') || closeBtn.textContent || '')) {
           try { closeBtn.click(); } catch (e) {}
           setTimeout(syncMcpChip, 80);
           return;
@@ -2716,7 +2876,6 @@
   var lastChipMounted = '';
   var lastChipLeft = '';
   var lastChipBottom = '';
-  var lastChipLabel = '';
 
   function syncMcpChip(isChatArg, fromDomPass) {
     if (isScrolling) return;
@@ -2788,9 +2947,7 @@
   }
 
   function isCurrentlyGenerating() {
-    var stopBtn = document.querySelector(
-      'button[aria-label*="停止"], button[aria-label*="Stop"], [data-test-id*="stop"]'
-    );
+    var stopBtn = document.querySelector(DOM_REG.STOP_GENERATING_BTN);
     if (stopBtn) {
       var r = stopBtn.getBoundingClientRect();
       if (r.width > 10 && r.height > 10) return true;
@@ -3126,10 +3283,12 @@
   }
 
   // ── 6b. Dynamic Model & Thinking-Level Catalog Sync & Switching ──────────
-  var MODEL_ICON_WORDS_RE = /^(expand_more|expand_less|keyboard_arrow_down|keyboard_arrow_up|arrow_drop_down|arrow_back|chevron_right|chevron_left|check|auto_awesome|bolt|psychology|sparkles|neurology|code|workspace_premium|memory|speed|tune)$/i;
-  var MODEL_BADGE_WORDS_RE = /^(新|New|Beta|Preview|实验|Experimental)$/i;
-  var KNOWN_MODEL_NAME_RE = /^(自动|快速|思考|推理|极速|Auto|Fast|Thinking|Pro|Ultra|Flash|Helium|Neon|Carbon|Hydrogen|Deep\s*Research|Gemini\s*[\d.]+[\w\s.-]*)$/i;
-  var KNOWN_THINKING_NAME_RE = /^(最小|极低|低|中|高|极高|Minimal|Low|Medium|High|Max)$/i;
+// === MODULE: 05_model_catalog_and_switcher.js ===
+  /* module-local aliases into I18N_REG */
+  var MODEL_ICON_WORDS_RE = I18N_REG.MODEL_ICON_WORDS;
+  var MODEL_BADGE_WORDS_RE = I18N_REG.MODEL_BADGE_WORDS;
+  var KNOWN_MODEL_NAME_RE = I18N_REG.KNOWN_MODEL_NAME;
+  var KNOWN_THINKING_NAME_RE = I18N_REG.KNOWN_THINKING_NAME;
 
   function normalizeModelLabel(s) {
     return String(s || '').replace(/[\r\n\t\u0000-\u001F]+/g, ' ').replace(/\s+/g, ' ').trim();
@@ -3207,7 +3366,7 @@
     try {
       if (hasMcpApprovalPrompt()) return true;
     } catch (e) {}
-    var dlgs = document.querySelectorAll('[role="dialog"], [role="alertdialog"], mat-dialog-container, dialog[open], mcp-permission');
+    var dlgs = document.querySelectorAll(DOM_REG.BLOCKING_DIALOG);
     for (var i = 0; i < dlgs.length; i++) {
       var d = dlgs[i];
       if (!d || !d.isConnected) continue;
@@ -3996,7 +4155,7 @@
    * Silently probes Gemini's live dual-mode (Chat + Task) model & thinking-level catalogs
    * ONLY inside the offscreen headless WebViewPrewarmer (invisible, zero-animation).
    */
-  window.__geminiProbeModelCatalog = function (silentOffscreen, opts) {
+  function implProbeModelCatalog(silentOffscreen, opts) {
     if (silentOffscreen !== true) return;
     var probeOpts = (opts && typeof opts === 'object') ? opts : {};
     var forceProbe = probeOpts.force === true;
@@ -4082,38 +4241,29 @@
     }
 
     function composerDockHasAttachmentsForProbe() {
-      function isHistoryNode(el) {
-        return !!(el && el.closest && el.closest('user-query, model-response, .conversation-container, header, nav, mat-sidenav'));
-      }
       var scope = null;
       try {
-        scope = document.querySelector('input-area-v2, .input-area, [data-gemini-ios-composer="1"]');
+        scope = document.querySelector(DOM_REG.COMPOSER_SCOPE_NO_DOCK);
       } catch (e0) { scope = null; }
       if (!scope || !scope.isConnected) {
         if (markedDock && markedDock.isConnected) scope = markedDock;
         else if (markedComposer && markedComposer.isConnected) scope = markedComposer.parentElement || markedComposer;
       }
       var root = scope || document;
-      var sel = 'img[src^="blob:"], img[src^="data:"], ' +
-        'button[aria-label*="移除"], button[aria-label*="删除"], button[aria-label*="Remove"], button[aria-label*="Delete"], ' +
-        'file-preview, file-preview-container, uploader-file-preview, uploader-file-preview-container, xap-file-preview, ' +
-        '[data-test-id*="file-preview"], [data-test-id*="image-preview"], [data-test-id*="attachment"], ' +
-        '[class*="file-preview"], [class*="upload-preview"]';
+      var sel = DOM_REG.ATTACHMENT_PREVIEW_BASE + ', ' +
+        DOM_REG.ATTACHMENT_REMOVE_BTN + ', ' +
+        DOM_REG.ATTACHMENT_CONTAINER_EXTRA;
       var nodes = root.querySelectorAll(sel);
       for (var i = 0; i < nodes.length; i++) {
         var n = nodes[i];
-        if (!n || isHistoryNode(n)) continue;
+        if (!n || isInsideHistory(n)) continue;
         var r = n.getBoundingClientRect();
         if (r.width >= 8 && r.height >= 8) return true;
       }
-      var globalNodes = document.querySelectorAll(
-        'img[src^="blob:"], img[src^="data:"], ' +
-        'uploader-file-preview, uploader-file-preview-container, file-preview, file-preview-container, xap-file-preview, ' +
-        '[data-test-id*="file-preview"], [data-test-id*="image-preview"], [class*="file-preview"], [class*="upload-preview"]'
-      );
+      var globalNodes = document.querySelectorAll(DOM_REG.ATTACHMENT_PREVIEW_BASE);
       for (var k = 0; k < globalNodes.length; k++) {
         var gn = globalNodes[k];
-        if (!gn || isHistoryNode(gn)) continue;
+        if (!gn || isInsideHistory(gn)) continue;
         var gr = gn.getBoundingClientRect();
         if (gr.width >= 8 && gr.height >= 8) return true;
       }
@@ -4303,13 +4453,23 @@
       });
     }
     waitForTrigger();
-  };
+  }
+  function guardedProbeModelCatalog(silentOffscreen, opts) {
+    try {
+      return implProbeModelCatalog(silentOffscreen, opts);
+    } catch (e) {
+      modelCatalogProbing = false;
+      try { setModelSwitchingVisualMask('probe', false); } catch (e2) {}
+      try { reportModelCatalog({ source: 'offscreen_probe', probeComplete: true, restored: false }, true); } catch (e3) {}
+    }
+  }
+  window.__geminiProbeModelCatalog = guardedProbeModelCatalog;
 
   /**
    * Deterministically switches Gemini's mode (chat/task), model, and/or thinking level before sending.
    * Performs 0 clicks when the active state already matches the requested targets.
    */
-  window.__geminiSelectModelAndThinking = function (targetModel, targetThinking, callbackToken, onDoneCb, targetMode) {
+  function implSelectModelAndThinking(targetModel, targetThinking, callbackToken, onDoneCb, targetMode) {
     // Immediately abort any running offscreen probe so its restoreTab / mask can never race with user switches.
     try { window.__geminiAbortModelProbe(); } catch (e) {}
     var myRun = ++modelSwitchRunToken;
@@ -4695,8 +4855,25 @@
       proceedWithModelAndThinking(btn);
     }
     waitBtn();
-  };
-
+  }
+  function guardedSelectModelAndThinking(targetModel, targetThinking, callbackToken, onDoneCb, targetMode) {
+    try {
+      return implSelectModelAndThinking(targetModel, targetThinking, callbackToken, onDoneCb, targetMode);
+    } catch (e) {
+      modelSwitchInFlight = false;
+      var tokenNum = typeof callbackToken === 'number' ? callbackToken : 0;
+      try {
+        if (tokenNum > 0 && window.AndroidBridge && typeof window.AndroidBridge.onModelSwitchResult === 'function') {
+          window.AndroidBridge.onModelSwitchResult(tokenNum, false, '', '', '', 'js-error');
+        }
+      } catch (e2) {}
+      try {
+        if (typeof onDoneCb === 'function') onDoneCb(false);
+      } catch (e3) {}
+    }
+  }
+  window.__geminiSelectModelAndThinking = guardedSelectModelAndThinking;
+// === MODULE: 06_bootstrap_and_observer.js ===
   // ── 7. Lightweight Event-Driven Orchestration ────────────────────────────
   function checkRouteChange() {
     var cur = location.pathname || '';
@@ -4712,6 +4889,7 @@
       markedEditor = null;
       markedSwitcher = null;
       markedSidenav = null;
+      resetModuleCircuitsOnRouteChange();
       return true;
     }
     return false;
@@ -4720,7 +4898,7 @@
   function runDomPass(routeChanged) {
     try { injectStyle(); } catch (e) {}
     try { ensureAmbientLayer(); } catch (e) {}
-    try { hidePlayBanner(); } catch (e) {}
+    safeModuleRun('hidePlayBanner', function () { hidePlayBanner(); });
     var isChat = false;
     try { isChat = isConversationPage(); } catch (e) {}
     try { cachedIsGenerating = isChat && isCurrentlyGenerating(); } catch (e) { cachedIsGenerating = false; }
@@ -4729,10 +4907,10 @@
     if (routeChanged || lastReportedDark === null) {
       try { reportPageTheme(); } catch (e) {}
     }
-    try { flattenHarshHomeBlueBg(isChat); } catch (e) {}
-    try { tagComposerAndTopButtons(routeChanged); } catch (e) {}
+    safeModuleRun('flattenHarshHomeBlueBg', function () { flattenHarshHomeBlueBg(isChat); });
+    safeModuleRun('tagComposerAndTopButtons', function () { tagComposerAndTopButtons(routeChanged); });
     try { syncAmbientClasses(isChat); } catch (e) {}
-    try { syncMcpChip(isChat, true); } catch (e) {}
+    safeModuleRun('syncMcpChip', function () { syncMcpChip(isChat, true); });
     try { reportChatMeta(isChat); } catch (e) {}
     var didDeferredRestore = false;
     if (pendingProbeRestoreAfterDialog) {
@@ -4768,9 +4946,9 @@
       } catch (ePendingMenu) {}
     }
     if (!didDeferredRestore) {
-      try { syncPassiveModelState(); } catch (e) {}
+      safeModuleRun('syncPassiveModelState', function () { syncPassiveModelState(); });
     }
-    try { maybeAutoAllowMcpCard(); } catch (e) {}
+    safeModuleRun('maybeAutoAllowMcpCard', function () { maybeAutoAllowMcpCard(); });
   }
 
   var MIN_PASS_INTERVAL_MS = 350;
@@ -4778,11 +4956,7 @@
   var STREAMING_PASS_INTERVAL_MS = 700;
   var bootStartedAt = Date.now();
   var domPassPending = false;
-  var domPassDeferred = false;
   var lastPassAt = 0;
-  var raf = window.requestAnimationFrame
-    ? window.requestAnimationFrame.bind(window)
-    : function (cb) { return setTimeout(cb, 16); };
 
   function scheduleDomPass(urgent) {
     if (isScrolling && !urgent) {
@@ -4950,7 +5124,7 @@
       clickTimerA = 0;
       raf(function () {
         try {
-          if (document.querySelector('.cdk-overlay-pane')) fixOverlayPanes();
+          if (document.querySelector('.cdk-overlay-pane')) safeModuleRun('fixOverlayPanes', fixOverlayPanes);
           unlockScroll();
           syncAmbientClasses();
         } catch (e) {}
@@ -4960,7 +5134,7 @@
       clickTimerB = 0;
       raf(function () {
         try {
-          if (document.querySelector('.cdk-overlay-pane')) fixOverlayPanes();
+          if (document.querySelector('.cdk-overlay-pane')) safeModuleRun('fixOverlayPanes', fixOverlayPanes);
           reportPageTheme();
           syncAmbientClasses();
           syncPassiveModelState(isTrustedUserClick);
@@ -4976,7 +5150,7 @@
   });
 
   window.addEventListener('resize', function () {
-    try { fixOverlayPanes(); } catch (e) {}
+    safeModuleRun('fixOverlayPanes', fixOverlayPanes);
     scheduleDomPass(false);
   }, { passive: true });
 

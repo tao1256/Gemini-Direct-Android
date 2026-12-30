@@ -148,6 +148,7 @@ internal object WebViewPrewarmer {
         var appliedModel: String = "",
         var appliedThinking: String = "",
         var modelSwitchInFlight: Boolean = false,
+        val safeModeAtCreation: Boolean = false,
     )
 
     private enum class PreuploadStage { STAGING, READY_TO_INJECT, PUMPING_CHUNKS, INJECTED_PENDING_ACK, INJECTED }
@@ -260,6 +261,7 @@ internal object WebViewPrewarmer {
     fun requestModelCatalogRefresh(context: Context, targetMode: String, force: Boolean = false) {
         val appCtx = context.applicationContext
         appContextRef = appCtx
+        if (appCtx.isSafeModeEnabled()) return
         if (MainActivity.isAlive()) {
             MainActivity.triggerBackgroundCatalogProbeIfNeeded(targetMode, force = force)
             return
@@ -370,6 +372,20 @@ internal object WebViewPrewarmer {
     }
 
     /**
+     * Main-thread serial invalidation for safe-mode toggles: cancels any pre-warm/pre-upload work
+     * so a WebView created under the previous mode can never be adopted after the switch.
+     */
+    fun invalidateForSafeModeChange() {
+        val task = Runnable {
+            prewarmToken.incrementAndGet()
+            prewarmingInProgress = false
+            cancelAllPreuploads()
+            releaseUnused("safe-mode-change")
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) task.run() else mainHandler.post(task)
+    }
+
+    /**
      * Queues an attached image/file for silent background compression + pre-upload into the
      * headless pre-warmed Gemini composer while the user types in [QuickAskOverlayActivity].
      * Returns a unique positive `preuploadKey`, or `-1L` when pre-upload is not applicable
@@ -383,6 +399,7 @@ internal object WebViewPrewarmer {
         mode: String = ModelCatalog.MODE_CHAT,
     ): Long {
         val appCtx = context.applicationContext
+        if (appCtx.isSafeModeEnabled()) return -1L
         if (MainActivity.isAlive()) return -1L
         if (current == null && !prewarmingInProgress) {
             prewarmForQuickAsk(appCtx)
@@ -782,12 +799,13 @@ internal object WebViewPrewarmer {
         // for normal launcher entry (!forQuickAsk), also reload if QuickAsk had applied/started a cancelled switch.
         val midProbe = handle.catalogProbeInFlight
         val cancelledQuickAskSwitch = !forQuickAsk && (hadInFlightSwitch || hadAppliedSwitch)
+        val safeModeMismatch = handle.safeModeAtCreation != activity.isSafeModeEnabled()
         handle.catalogProbeInFlight = false
         handle.modelSwitchInFlight = false
-        if (!isProxyAligned(activity, handle) || handle.dirtyPreupload || hasPendingRemovals || hasPendingInject || hasUnreconciledPreuploads || midProbe || cancelledQuickAskSwitch) {
+        if (!isProxyAligned(activity, handle) || safeModeMismatch || handle.dirtyPreupload || hasPendingRemovals || hasPendingInject || hasUnreconciledPreuploads || midProbe || cancelledQuickAskSwitch) {
             Log.i(
                 TAG,
-                "WebViewPrewarmer: state mismatch on adopt (dirty=${handle.dirtyPreupload}, midProbe=$midProbe, cancelledSwitch=$cancelledQuickAskSwitch); forcing fresh reload",
+                "WebViewPrewarmer: state mismatch on adopt (safeModeMismatch=$safeModeMismatch, dirty=${handle.dirtyPreupload}, midProbe=$midProbe, cancelledSwitch=$cancelledQuickAskSwitch); forcing fresh reload",
             )
             handle.loadFailed = true
             handle.pageFinished = false
@@ -907,6 +925,7 @@ internal object WebViewPrewarmer {
     ) {
         val appCtx = context.applicationContext
         appContextRef = appCtx
+        if (appCtx.isSafeModeEnabled()) return
         if (MainActivity.isAlive()) return
         val cleanMode = ModelCatalogStore.sanitizeMode(targetMode)
         val cleanModel = ModelCatalogStore.sanitizeName(targetModel)
@@ -1123,7 +1142,11 @@ internal object WebViewPrewarmer {
     }
 
     private fun maybeProbeModelCatalogOnMain(handle: PrewarmedHandle, expectedEpoch: Long, force: Boolean = false) {
+        val appCtx = appContextRef ?: handle.contextWrapper.applicationContext
+        if (appCtx.isSafeModeEnabled()) return
         mainHandler.postDelayed({
+            val liveCtx = appContextRef ?: handle.contextWrapper.applicationContext
+            if (liveCtx.isSafeModeEnabled()) return@postDelayed
             if (current !== handle || handle.pageEpoch != expectedEpoch || handle.loadFailed || !handle.pageFinished || !isHomeOrigin(handle)) {
                 return@postDelayed
             }
@@ -1458,6 +1481,7 @@ internal object WebViewPrewarmer {
                 pendingTargetModel = queuedTargetModel,
                 pendingTargetThinking = queuedTargetThinking,
                 pendingProbeAfterSwitch = queuedProbeAfterSwitch,
+                safeModeAtCreation = appCtx.isSafeModeEnabled(),
             )
             queuedTargetMode = ""
             queuedTargetModel = ""
@@ -1572,7 +1596,7 @@ internal object WebViewPrewarmer {
             mediaPlaybackRequiresUserGesture = false
             setSupportMultipleWindows(true)
             javaScriptCanOpenWindowsAutomatically = true
-            userAgentString = SiteConfig.USER_AGENT
+            userAgentString = SiteConfig.resolveUserAgent(appCtx)
             useWideViewPort = true
             loadWithOverviewMode = true
             builtInZoomControls = true

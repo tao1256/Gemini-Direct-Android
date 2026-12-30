@@ -37,6 +37,17 @@
         android:visibility="gone"
         android:text="@string/unsupported_message" />
 
+    <!-- Fallback banner — shown once after a failed custom WebView switch
+         (e.g. Android 15/16+ where the reflection hook is unsupported). -->
+    <TextView
+        android:id="@+id/txt_fallback_notice"
+        android:textSize="11sp"
+        android:padding="4dp"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="8dp"
+        android:visibility="gone" />
+
     <!-- Tab toggle: Installed vs Downloader -->
     <com.google.android.material.button.MaterialButtonToggleGroup
         android:id="@+id/tgl_tab"

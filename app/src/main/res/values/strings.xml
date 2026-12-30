@@ -18,12 +18,18 @@
     <string name="webview_manager_summary">选择本应用使用的 WebView 实现</string>
     <string name="webview_empty">未找到受支持的 WebView 实现，请在“下载”标签页中安装一个。</string>
     <string name="unsupported_message">当前 WebView 实现不受支持，请选择或安装其他实现。</string>
+    <string name="webview_switch_fallback_toast">当前系统版本不支持切换 WebView，已自动回退至系统默认内核</string>
+    <string name="webview_switch_fallback_banner">上次尝试切换自定义 WebView 失败（API %1$d 不支持反射切核），已自动回退至系统默认内核。</string>
     <string name="learn_more">了解更多</string>
     <string name="refresh">刷新</string>
     <string name="download">下载</string>
     <string name="unsupported">不支持</string>
     <string name="webview_optimize_title">优化 WebView 性能</string>
     <string name="webview_optimize_summary">在所选的 WebView 上强制启用 ignore-gpu-blocklist 与 WebViewSurfaceControl</string>
+    <string name="safe_mode_title">安全模式（停用页面增强脚本）</string>
+    <string name="safe_mode_summary">仅在 Google 改版导致页面异常时临时开启：开启后停用美化与增强脚本、退回官方原版网页（保留原版 Gemini 网页与内置代理），返回主界面立即生效。</string>
+    <string name="safe_mode_toast_enabled">已开启安全模式，返回主界面将自动刷新</string>
+    <string name="safe_mode_toast_disabled">已关闭安全模式，返回主界面将自动刷新</string>
 
     <!-- Loading screen progress bar (Settings → Interface) -->
     <string name="loading_progress_title">显示页面加载进度</string>

@@ -28,6 +28,17 @@ import javax.net.ssl.SSLSocketFactory
  * 2. Universal Base64 / plain-text node URI lists (`vmess://`, `vless://`, `trojan://`, `ss://`,
  *    `hysteria2://`, `hy2://`), automatically converted into valid Mihomo YAML `proxies:`.
  *
+ * SCOPE FREEZE (P1-3, maintenance-only):
+ * The built-in 5-protocol URI converter (`vmess` / `vless` / `trojan` / `ss` / `hy2`) is
+ * FROZEN. It is a best-effort compatibility fallback for providers that do not offer a
+ * Clash/Mihomo YAML subscription; users should prefer standard Clash/Mihomo YAML URLs or
+ * convert with an external subconverter first.
+ *  - Accepted changes: security fixes (SSRF / YAML injection / OOM / malformed-input crashes)
+ *    and regression fixes for the existing 5 protocols only.
+ *  - Rejected changes: adding a 6th protocol (e.g. `tuic://`, `anytls://`, `wireguard://`,
+ *    `socks5://`, `naive://`) or provider-specific private parameters. Existing parsing code
+ *    is intentionally kept and must not be deleted.
+ *
  * Security invariants:
  * - HTTPS only (matches `usesCleartextTraffic="false"`).
  * - Blocks loopback, link-local, RFC1918/CGNAT/reserved IPv4, IPv6 ULA, IPv4-mapped/translated/
@@ -125,7 +136,9 @@ internal object ProxySubscriptionFetcher {
             convertUriSubscriptionToYaml(body)
                 ?: return EmbeddedProxyConfig.ImportResult(
                     false,
-                    errorMessage = "未识别到有效的 Clash YAML 或通用节点（支持 vmess/vless/trojan/ss/hy2）",
+                    errorMessage = "未识别到标准 Clash/Mihomo YAML；兼容 URI 转换器（已冻结，仅支持 " +
+                        "vmess/vless/trojan/ss/hy2）无法解析该订阅。请改用机场提供的 Clash/Mihomo YAML " +
+                        "订阅链接，或先用 subconverter 转换后再导入",
                 )
         }
 
@@ -208,7 +221,7 @@ internal object ProxySubscriptionFetcher {
         return FetchResult(error = "订阅拉取失败")
     }
 
-    private fun validateHttpsTarget(uri: URI): String? {
+    internal fun validateHttpsTarget(uri: URI): String? {
         if (!"https".equals(uri.scheme, ignoreCase = true)) {
             return "仅支持 https:// 订阅链接"
         }
@@ -236,7 +249,7 @@ internal object ProxySubscriptionFetcher {
         return null
     }
 
-    private fun isForbiddenAddress(addr: InetAddress): Boolean {
+    internal fun isForbiddenAddress(addr: InetAddress): Boolean {
         if (addr.isAnyLocalAddress ||
             addr.isLoopbackAddress ||
             addr.isLinkLocalAddress ||
@@ -278,7 +291,7 @@ internal object ProxySubscriptionFetcher {
         return false
     }
 
-    private fun isForbiddenIpv4(b0: Int, b1: Int, b2: Int, @Suppress("UNUSED_PARAMETER") b3: Int): Boolean {
+    internal fun isForbiddenIpv4(b0: Int, b1: Int, b2: Int, @Suppress("UNUSED_PARAMETER") b3: Int): Boolean {
         return when {
             b0 == 0 -> true // 0.0.0.0/8
             b0 == 10 -> true // 10.0.0.0/8 RFC1918
@@ -297,12 +310,16 @@ internal object ProxySubscriptionFetcher {
         }
     }
 
-    private fun looksLikeClashYaml(text: String): Boolean =
+    internal fun looksLikeClashYaml(text: String): Boolean =
         Regex("""(?m)^\s*proxies\s*:\s*(?:#.*)?$""").containsMatchIn(text)
 
     /**
      * Decodes universal Base64 or plain multi-line proxy URIs (`vmess://`, `vless://`, `trojan://`,
      * `ss://`, `hysteria2://`, `hy2://`) into a clean Clash/Mihomo `proxies:` YAML document.
+     *
+     * SCOPE FREEZE: maintenance-only fallback converter. Do not add new protocols or
+     * non-standard parameters here; only crash/security/regression fixes for the existing
+     * 5 protocols are accepted (see the object KDoc). Keep the existing parsers intact.
      */
     internal fun convertUriSubscriptionToYaml(rawBody: String): String? {
         val trimmed = rawBody.trim()
@@ -342,7 +359,7 @@ internal object ProxySubscriptionFetcher {
     private fun containsShareScheme(text: String): Boolean =
         Regex("""(?i)\b(?:vmess|vless|trojan|ss|hysteria2|hy2)://""").containsMatchIn(text)
 
-    private fun decodeBase64Flexible(input: String): String? {
+    internal fun decodeBase64Flexible(input: String): String? {
         val compact = input.replace(Regex("""\s+"""), "")
         if (compact.length < 4) return null
         val normalized = compact.replace('-', '+').replace('_', '/')
@@ -351,11 +368,47 @@ internal object ProxySubscriptionFetcher {
             3 -> "$normalized="
             else -> normalized
         }
-        return try {
+        // android.util.Base64 is a stub under plain JVM unit tests
+        // (unitTests.returnDefaultValues = true yields null), so fall back to the pure-Kotlin
+        // RFC 4648 decoder below whenever the platform decoder returns nothing or throws.
+        val decoded = try {
             String(Base64.decode(padded, Base64.DEFAULT), Charsets.UTF_8)
         } catch (_: Throwable) {
             null
         }
+        if (!decoded.isNullOrEmpty()) return decoded
+        val fallback = decodeBase64Rfc4648(padded) ?: return null
+        return String(fallback, Charsets.UTF_8)
+    }
+
+    /**
+     * Pure Kotlin RFC 4648 Base64 decoder (standard alphabet, tolerates url-safe `-`/`_`,
+     * embedded whitespace and missing padding). Deliberately does NOT use java.util.Base64
+     * (API 26+), so it is safe on Android 5.0-7.1 and in plain JVM unit tests.
+     */
+    private fun decodeBase64Rfc4648(padded: String): ByteArray? {
+        if (padded.isEmpty()) return null
+        val out = ByteArrayOutputStream(padded.length * 3 / 4 + 3)
+        var buffer = 0
+        var bits = 0
+        for (ch in padded) {
+            if (ch == '=' || ch == '\n' || ch == '\r' || ch == ' ' || ch == '\t') continue
+            val value = when (ch) {
+                in 'A'..'Z' -> ch - 'A'
+                in 'a'..'z' -> ch - 'a' + 26
+                in '0'..'9' -> ch - '0' + 52
+                '+', '-' -> 62
+                '/', '_' -> 63
+                else -> return null
+            }
+            buffer = ((buffer shl 6) or value) and 0xFFFFFF
+            bits += 6
+            if (bits >= 8) {
+                bits -= 8
+                out.write((buffer shr bits) and 0xFF)
+            }
+        }
+        return if (out.size() == 0) null else out.toByteArray()
     }
 
     private data class ParsedShareUri(

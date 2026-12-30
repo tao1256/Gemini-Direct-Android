@@ -1,5 +1,6 @@
 package com.webmini.app
 
+import android.content.Context
 import android.webkit.WebView
 import org.json.JSONArray
 
@@ -26,16 +27,76 @@ object SiteConfig {
 
     /** GitHub repository whose releases the Settings update check reads. */
     const val RELEASES_REPO = "tao1256/Gemini-Direct-Android"
-    const val UPDATER_USER_AGENT = "Gemini-Direct-Android-Updater/5.8"
+    val UPDATER_USER_AGENT: String = "Gemini-Direct-Android-Updater/${BuildConfig.VERSION_NAME}"
     const val MCP_GUIDE_URL = "https://github.com/tao1256/Gemini-Direct-Android/blob/main/docs/MCP_GUIDE.md"
 
     /**
-     * Desktop-class Chrome token on a Pixel 8. The default WebView user agent
-     * contains "wv", which makes Google treat the app as an embedded browser.
+     * Desktop-class Chrome fallback on a Pixel 8. The default Android WebView
+     * user agent contains "wv" and "Version/x.y", which make Google treat the
+     * app as an embedded browser; [sanitizeWebViewUserAgent] strips those
+     * markers from the runtime UA, and this constant is used only when the
+     * runtime UA is unavailable or fails sanitization.
      */
-    const val USER_AGENT =
+    const val FALLBACK_USER_AGENT =
         "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 " +
             "(KHTML, like Gecko) Chrome/135.0.0.0 Mobile Safari/537.36"
+
+    @Volatile
+    private var resolvedUserAgent: String? = null
+
+    /**
+     * Sanitized runtime WebView user agent, or [FALLBACK_USER_AGENT] until
+     * [resolveUserAgent] has run. Exposed as a getter so downstream caches never
+     * freeze the fallback value during class initialization.
+     */
+    val USER_AGENT: String get() = resolvedUserAgent ?: FALLBACK_USER_AGENT
+
+    private val WEBVIEW_WV_TOKEN_REGEX = Regex(";\\s*wv(?=\\s*[;)])", RegexOption.IGNORE_CASE)
+    private val WEBVIEW_WV_PREFIX_REGEX = Regex("\\(\\s*wv\\s*;\\s*", RegexOption.IGNORE_CASE)
+    private val WEBVIEW_VERSION_TOKEN_REGEX = Regex("\\bVersion/\\d+(?:\\.\\d+)*\\s+", RegexOption.IGNORE_CASE)
+    private val WEBVIEW_WHITESPACE_REGEX = Regex("\\s+")
+    private val WEBVIEW_WV_WORD_REGEX = Regex("\\bwv\\b", RegexOption.IGNORE_CASE)
+
+    /**
+     * Strips Android WebView markers (`; wv`, `(wv; `, `Version/x.y`) from [rawUa]
+     * so the page sees an ordinary mobile Chrome UA. Returns [FALLBACK_USER_AGENT]
+     * when [rawUa] is blank, is not a Chromium WebView UA, or still carries a `wv`
+     * token after cleaning.
+     */
+    internal fun sanitizeWebViewUserAgent(rawUa: String?): String {
+        if (rawUa.isNullOrBlank()) return FALLBACK_USER_AGENT
+        if (!rawUa.contains("Chrome/", ignoreCase = true) ||
+            !rawUa.contains("AppleWebKit/", ignoreCase = true)
+        ) {
+            return FALLBACK_USER_AGENT
+        }
+        val cleaned = rawUa
+            .replace(WEBVIEW_WV_TOKEN_REGEX, "")
+            .replace(WEBVIEW_WV_PREFIX_REGEX, "(")
+            .replace(WEBVIEW_VERSION_TOKEN_REGEX, "")
+            .replace(WEBVIEW_WHITESPACE_REGEX, " ")
+            .trim()
+        if (WEBVIEW_WV_WORD_REGEX.containsMatchIn(cleaned) ||
+            !cleaned.contains("Chrome/", ignoreCase = true)
+        ) {
+            return FALLBACK_USER_AGENT
+        }
+        return cleaned
+    }
+
+    /**
+     * Resolves, sanitizes and caches this process's WebView user agent. Call from
+     * a thread where WebSettings is usable (the UI thread).
+     */
+    fun resolveUserAgent(context: Context): String {
+        resolvedUserAgent?.let { return it }
+        val rawUa = runCatching {
+            android.webkit.WebSettings.getDefaultUserAgent(context.applicationContext)
+        }.getOrNull()
+        val resolved = sanitizeWebViewUserAgent(rawUa)
+        resolvedUserAgent = resolved
+        return resolved
+    }
 
     /**
      * Sent with every top-level load. An empty X-Requested-With stops the

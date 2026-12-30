@@ -304,29 +304,43 @@ internal class WebClients(private val activity: MainActivity) {
             view.evaluateJavascript(PageScripts.pageOverrides(activity), null)
             return
         }
+        val safeMode = activity.isSafeModeEnabled()
         val parsed = url?.let { runCatching { Uri.parse(it) }.getOrNull() }
         val allowed = parsed != null &&
             "https".equals(parsed.scheme, ignoreCase = true) &&
             NavigationPolicy.isAllowedHost(parsed.host)
         if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
-            view.evaluateJavascript("Boolean(window.__geminiUiFixesInstalled)") { raw ->
+            val probeJs = if (safeMode) {
+                "Boolean(window._webminiReadyWatch)"
+            } else {
+                "Boolean(window.__geminiUiFixesInstalled)"
+            }
+            view.evaluateJavascript(probeJs) { raw ->
                 if (view !== activity.webViewOrNull || activity.isFinishing || activity.isDestroyed) {
                     return@evaluateJavascript
                 }
                 if (raw != "true" && allowed) {
                     view.evaluateJavascript(PageScripts.pageOverrides(activity), null)
                     view.evaluateJavascript(PageScripts.pageReadyWatcher(activity), null)
-                    view.evaluateJavascript(PageScripts.geminiUiFixes(activity), null)
+                    if (!safeMode) {
+                        view.evaluateJavascript(PageScripts.geminiUiFixes(activity), null)
+                    }
                 }
-                activity.syncIosAmbientToWebView(view, force = true)
+                if (!safeMode) {
+                    activity.syncIosAmbientToWebView(view, force = true)
+                }
             }
         } else {
             view.evaluateJavascript(PageScripts.pageOverrides(activity), null)
             if (allowed) {
                 view.evaluateJavascript(PageScripts.pageReadyWatcher(activity), null)
-                view.evaluateJavascript(PageScripts.geminiUiFixes(activity), null)
+                if (!safeMode) {
+                    view.evaluateJavascript(PageScripts.geminiUiFixes(activity), null)
+                }
             }
-            activity.syncIosAmbientToWebView(view, force = true)
+            if (!safeMode) {
+                activity.syncIosAmbientToWebView(view, force = true)
+            }
         }
     }
 

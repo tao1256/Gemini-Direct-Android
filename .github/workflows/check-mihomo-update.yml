@@ -1,0 +1,69 @@
+name: Check Mihomo Update
+
+# Read-only weekly check: compares the pinned MetaCubeX/mihomo version in
+# scripts/fetch-mihomo.sh with the latest upstream release and writes an
+# upgrade reminder to the workflow summary. Never edits code or commits.
+on:
+  schedule:
+    - cron: '0 2 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check-mihomo:
+    name: Check latest MetaCubeX/mihomo release
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Compare pinned core version with upstream latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+
+          pinned="$(sed -n 's/^MIHOMO_VERSION="\(.*\)"$/\1/p' scripts/fetch-mihomo.sh | head -n1)"
+          if [ -z "${pinned}" ]; then
+            echo "::error::Unable to read MIHOMO_VERSION from scripts/fetch-mihomo.sh"
+            exit 1
+          fi
+
+          latest_tag=""
+          if command -v gh >/dev/null 2>&1; then
+            latest_tag="$(gh api repos/MetaCubeX/mihomo/releases/latest --jq '.tag_name' || true)"
+          fi
+          if [ -z "${latest_tag}" ]; then
+            latest_tag="$(curl -fsSL -H 'Accept: application/vnd.github+json' \
+              https://api.github.com/repos/MetaCubeX/mihomo/releases/latest \
+              | python3 -c 'import json,sys; print(json.load(sys.stdin).get("tag_name",""))')"
+          fi
+          if [ -z "${latest_tag}" ]; then
+            echo "::error::Unable to determine the latest MetaCubeX/mihomo release tag"
+            exit 1
+          fi
+
+          latest="${latest_tag#v}"
+          {
+            echo "## Mihomo core update check"
+            echo ""
+            echo "- Pinned in \`scripts/fetch-mihomo.sh\`: \`v${pinned}\`"
+            echo "- Latest upstream release: \`${latest_tag}\`"
+            echo ""
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+          if [ "${latest}" != "${pinned}" ]; then
+            {
+              echo "### :warning: Upgrade reminder"
+              echo ""
+              echo "Upstream \`MetaCubeX/mihomo\` has release \`${latest_tag}\`, while this repository pins \`v${pinned}\`."
+              echo "Update \`MIHOMO_VERSION\` (and \`EXPECTED_SHA256\`) in \`scripts/fetch-mihomo.sh\`"
+              echo "and \`scripts/fetch-mihomo.ps1\`, then refresh \`THIRD_PARTY_LICENSES/GPL-3.0.txt\`"
+              echo "and \`NOTICE.md\` if the license text or version notice changed."
+            } >> "${GITHUB_STEP_SUMMARY}"
+            echo "::warning::MetaCubeX/mihomo ${latest_tag} is newer than pinned v${pinned}"
+          else
+            echo "Pinned mihomo core v${pinned} is up to date." >> "${GITHUB_STEP_SUMMARY}"
+          fi

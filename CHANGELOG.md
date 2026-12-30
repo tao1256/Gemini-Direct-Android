@@ -2,6 +2,21 @@
 
 All notable changes to **Gemini Direct for Android** are documented in this file.
 
+## [v6.2.2] - 2026-12-30
+### Added
+- **应急「安全模式（停用页面增强脚本）」开关（默认关闭，不杀进程热生效）**：在「设置 → 内核与系统」中新增一键安全降级开关；开启后通过 `PageScripts.syncDocumentStartUiFixes()` 卸载 `document_start` 增强脚本并热刷新主界面，瞬间退回官方原版 Gemini 网页（保留内置代理与登录态），桌面小组件、后台预热、多图分享与省电冻结全链路同步优雅降级；关闭开关立即热恢复全部增强能力。
+- **自动化测试与构建质量门禁（5 套 57 项 JVM 单测）**：新增 `SiteConfigTest`、`EmbeddedProxyConfigTest`、`ProxySubscriptionFetcherTest`、`UpdateCheckerTest`、`ShareHandlerTest` 共 57 个 JUnit 4 单元测试；新增零依赖 `scripts/build-js.py` 与离线 ES5 语法检查 `scripts/check-es5.py`，接入 Gradle `verifyJsBundle` 增量任务与 GitHub Actions CI；新增 `.github/dependabot.yml` 与每周只读 `MetaCubeX/mihomo` 上游新版巡检工作流。
+### Changed
+- **5,000+ 行注入脚本物理模块化与自愈熔断**：将 `assets/js/gemini_ui_fixes.js` 零逻辑改动拆分为 6 个纯 ES5 源码模块（`app/src/main/js-src/gemini_ui_fixes/01..06_*.js`），集中收拢高频 DOM 选择器与多语言文案至 `DOM_REG`/`I18N_REG`（严格保持 `BLOCKING_DIALOG`、20 项 `PROTECTED_NODES` 保护红线及 MCP 6 重隔离不变），并引入单模块连续 5 次异常暂停 60 s、路由切换自动清零的自愈熔断器。
+- **动态运行时 User-Agent 清洗**：`SiteConfig.resolveUserAgent()` 运行时读取设备真实系统 WebView UA 并剥离 `; wv` 与 `Version/x.y` 标记，保留设备真实 Chrome 大版本号（异常时安全回退 `FALLBACK_USER_AGENT`）；更新检查器请求头动态同步 `BuildConfig.VERSION_NAME`。
+- **订阅解析维护边界说明与文档严谨校准**：现有 5 类分享链接（`vmess`/`vless`/`trojan`/`ss`/`hy2`）解析代码完整保留并照常工作，同时在代码与文档中明确冻结非标协议扩展，推荐优先使用标准 Clash/Mihomo YAML；同步校准中英文 README 措辞与注释。
+### Fixed & Hardened
+- **分享状态机原子化重构**：将 `ShareHandler` 原有 12 个分散 `@Volatile` 字段收敛为不可变 `PendingShareState` + API 21 兼容手写 CAS 容器 `PendingShareStore`，补齐单文件后台 Token 校验与取消路径临时缓存文件全量清理，消除快速连续分享、过期重触发与切后台时的旧文件串台及缓存泄漏隐患。
+- **WebView 切换器防崩溃降级（Android 15/16+ 适配）**：`Hooker` 3 项反射 Hook 统一改为返回 `Boolean` 不再抛出 `RuntimeException`；失败时自动回退至系统默认 WebView、重置偏好，并在 WebView 管理器中展示一次性清晰提示横幅。
+### Security & Compliance
+- **应用内自更新强制 SHA-256 双校验**：`UpdateChecker.validateExpectedSha256()` 强制校验 64 位十六进制 SHA-256 摘要，缺失或非法摘要立即中止自动安装（不再静默跳过），与包名及同源签名证书校验共同形成双重完整性防线。
+- **GPL-3.0 完整合规分发**：仓库新增 `THIRD_PARTY_LICENSES/GPL-3.0.txt` 并在每个发行 APK 内置 `assets/licenses/GPL-3.0.txt`；更新 `NOTICE.md` 明确标注未修改官方 `MetaCubeX/mihomo v1.19.35` 的精确对应源码链接、索取方式及独立子进程回环通信的 Aggregate 聚合分发边界。
+
 ## [v6.2.1] - 2026-12-27
 ### Added
 - **可选开关「自动确认 MCP 工具权限」（默认关闭）**：设置页 MCP 卡片新增默认关闭、按需开启的独立开关并实时同步至页面；开启后仅对与当前自定义 `@MCP` 名称严格匹配的权限卡片自动点击「始终允许」（无则兜底「允许一次」），内建 6 重防误点隔离（结构化标题区匹配并彻底隔绝工具参数预览区、拦截已知第三方应用及同名/短名/通用词、可见且未禁用拒绝按钮校验、防扩界早停守卫、450 ms 扫描节流 + 600 ms 点击冷却，以及后台看护 1.8 s 宽限窗避免误报中断流式回复）；关闭后立即彻底停用。

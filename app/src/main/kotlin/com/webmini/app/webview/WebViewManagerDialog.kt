@@ -11,6 +11,7 @@ import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.button.MaterialButtonToggleGroup
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.webmini.app.R
+import com.webmini.app.appPrefs
 import com.webmini.app.openInBrowser
 
 /**
@@ -61,6 +62,13 @@ class WebViewManagerDialog @JvmOverloads constructor(
         view.findViewById<View>(R.id.txt_unsupported).visibility =
             if (WebViewUtil.isSupported()) View.GONE else View.VISIBLE
 
+        val fallbackSdk = activity.appPrefs.getInt(WebViewUtil.PREF_WEBVIEW_FALLBACK_SDK, 0)
+        val fallbackNotice = view.findViewById<TextView>(R.id.txt_fallback_notice)
+        if (fallbackSdk > 0) {
+            fallbackNotice.text = activity.getString(R.string.webview_switch_fallback_banner, fallbackSdk)
+            fallbackNotice.visibility = View.VISIBLE
+        }
+
         tabs.addOnButtonCheckedListener { group, checkedId, isChecked ->
             if (!isChecked) return@addOnButtonCheckedListener
             val showInstalled = group.indexOfChild(view.findViewById<View>(checkedId)) == 0
@@ -88,7 +96,12 @@ class WebViewManagerDialog @JvmOverloads constructor(
         // The listener is a placeholder. show() attaches the real one afterwards so
         // that tapping "Learn more" does not auto-dismiss this dialog.
         setNeutralButton(R.string.learn_more, null)
-        setOnDismissListener(onDismissListener)
+        setOnDismissListener { dialog ->
+            if (fallbackSdk > 0) {
+                activity.appPrefs.edit().remove(WebViewUtil.PREF_WEBVIEW_FALLBACK_SDK).apply()
+            }
+            onDismissListener?.onDismiss(dialog)
+        }
         setView(view)
     }
 

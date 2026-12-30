@@ -55,6 +55,17 @@ jobs:
       - name: Fetch & verify official Mihomo ARM64 core
         run: bash scripts/fetch-mihomo.sh
 
+      - name: Verify ES5 & JS syntax
+        run: |
+          python3 scripts/build-js.py --check
+          python3 scripts/check-es5.py
+          for f in app/src/main/assets/js/*.js; do
+            node --check "$f"
+          done
+
+      - name: Run JVM unit tests
+        run: ./gradlew testDebugUnitTest --no-daemon --stacktrace
+
       - name: Build debug APK
         run: ./gradlew assembleDebug --no-daemon --stacktrace
 

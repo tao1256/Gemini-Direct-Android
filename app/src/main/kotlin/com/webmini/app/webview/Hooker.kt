@@ -23,6 +23,11 @@ import java.lang.reflect.Proxy
  *     Chromium WebView queries for developer-mode flag overrides.
  *
  * All hooks are process-scoped and do not affect any other app.
+ *
+ * All three hooks never throw: they return `true` on success and `false` when the
+ * hook is unsupported on the current OS build, a required framework object is
+ * missing, or reflection fails. Callers can therefore degrade safely instead of
+ * crashing the process.
  */
 object Hooker {
 
@@ -33,36 +38,42 @@ object Hooker {
     // 1. The WebView switch
 
     @JvmStatic
-    fun hookServiceManagerService() {
+    fun hookServiceManagerService(): Boolean {
         try {
             val serviceManager = Class.forName("android.os.ServiceManager")
             val originalBinder = serviceManager.getMethod("getService", String::class.java)
                 .invoke(null, WEBVIEW_UPDATE_SERVICE_NAME) as IBinder?
             if (originalBinder == null) {
-                Log.w(TAG, "getService($WEBVIEW_UPDATE_SERVICE_NAME) returned null; not hooking")
-                return
+                Log.w(TAG, "getService($WEBVIEW_UPDATE_SERVICE_NAME) returned null; not hooking (SDK=${android.os.Build.VERSION.SDK_INT})")
+                return false
             }
             val binderProxy = Proxy.newProxyInstance(
                 serviceManager.classLoader,
                 arrayOf(IBinder::class.java),
                 IServiceManagerProxy(originalBinder)
             )
-            @Suppress("UNCHECKED_CAST")
-            val cache = serviceManager.getDeclaredField("sCache")
+            val cacheField = serviceManager.getDeclaredField("sCache")
                 .apply { isAccessible = true }
-                .get(null) as MutableMap<String, Any>
+            val rawCache = cacheField.get(null)
+            if (rawCache !is MutableMap<*, *>) {
+                Log.w(TAG, "ServiceManager.sCache is not a MutableMap; not hooking (SDK=${android.os.Build.VERSION.SDK_INT})")
+                return false
+            }
+            @Suppress("UNCHECKED_CAST")
+            val cache = rawCache as MutableMap<String, Any>
             cache[WEBVIEW_UPDATE_SERVICE_NAME] = binderProxy
             Log.i(TAG, "ServiceManager hooked for $WEBVIEW_UPDATE_SERVICE_NAME")
+            return true
         } catch (t: Throwable) {
-            Log.e(TAG, "hookServiceManagerService failed", t)
-            throw RuntimeException("Failed to hook ServiceManager", t)
+            Log.e(TAG, "hookServiceManagerService failed (SDK=${android.os.Build.VERSION.SDK_INT})", t)
+            return false
         }
     }
 
     // 2. PackageManager proxy
 
     @JvmStatic
-    fun hookPackageManager(context: Context) {
+    fun hookPackageManager(context: Context): Boolean {
         try {
             val activityThreadClass = Class.forName(ACTIVITY_THREAD)
             val activityThread = activityThreadClass.getDeclaredMethod("currentActivityThread").invoke(null)
@@ -71,8 +82,8 @@ object Hooker {
                 .apply { isAccessible = true }
             val originalPM = sPackageManager.get(activityThread)
             if (originalPM == null) {
-                Log.w(TAG, "sPackageManager is null; not hooking")
-                return
+                Log.w(TAG, "sPackageManager is null; not hooking (SDK=${android.os.Build.VERSION.SDK_INT})")
+                return false
             }
 
             val iPackageManager = Class.forName("android.content.pm.IPackageManager")
@@ -91,29 +102,31 @@ object Hooker {
                 // Some Android versions rename this field. Best effort, not fatal.
                 Log.w(TAG, "mPM field not found on ${pm.javaClass.name}", e)
             }
+            return true
         } catch (t: Throwable) {
-            Log.e(TAG, "hookPackageManager failed", t)
+            Log.e(TAG, "hookPackageManager failed (SDK=${android.os.Build.VERSION.SDK_INT})", t)
+            return false
         }
     }
 
     // 3. Synthetic DeveloperModeContentProvider
 
     @JvmStatic
-    fun hookInstallContentProviders(context: Context) {
+    fun hookInstallContentProviders(context: Context): Boolean {
         try {
             val activityThreadClass = Class.forName(ACTIVITY_THREAD)
             val activityThread = activityThreadClass.getDeclaredField("sCurrentActivityThread")
                 .apply { isAccessible = true }
                 .get(null)
             if (activityThread == null) {
-                Log.w(TAG, "sCurrentActivityThread is null; not hooking provider")
-                return
+                Log.w(TAG, "sCurrentActivityThread is null; not hooking provider (SDK=${android.os.Build.VERSION.SDK_INT})")
+                return false
             }
 
             val provider = WebViewUtil.currentProvider
             if (provider == null) {
-                Log.w(TAG, "No current provider; not hooking provider")
-                return
+                Log.w(TAG, "No current provider; not hooking provider (SDK=${android.os.Build.VERSION.SDK_INT})")
+                return false
             }
             val authority = "${provider.packageName}.DeveloperModeContentProvider"
 
@@ -122,8 +135,10 @@ object Hooker {
                 .apply { isAccessible = true }
                 .invoke(activityThread, context, listOf(createProviderInfo(context, authority)))
             Log.i(TAG, "Installed DeveloperModeContentProvider for $authority")
+            return true
         } catch (t: Throwable) {
-            Log.e(TAG, "hookInstallContentProviders failed", t)
+            Log.e(TAG, "hookInstallContentProviders failed (SDK=${android.os.Build.VERSION.SDK_INT})", t)
+            return false
         }
     }
 

@@ -99,6 +99,21 @@ class SettingsActivity : Activity() {
         bindPrefSwitch(R.id.webview_optimize_switch, App.PREF_WEBVIEW_OPTIMIZE, "Optimize WebView", App.DEFAULT_WEBVIEW_OPTIMIZE)
         // Off by default. MainActivity re-reads it whenever the loading screen appears.
         bindPrefSwitch(R.id.loading_progress_switch, App.PREF_LOADING_PROGRESS, "Loading progress bar")
+        // Safe mode: unloads/reloads document_start enhancement scripts and reloads the main page.
+        findViewById<MaterialSwitch>(R.id.safe_mode_switch).apply {
+            isChecked = isSafeModeEnabled()
+            setOnCheckedChangeListener { _, checked ->
+                setSafeModeEnabled(checked)
+                WebViewPrewarmer.invalidateForSafeModeChange()
+                requestReload()
+                Toast.makeText(
+                    this@SettingsActivity,
+                    if (checked) R.string.safe_mode_toast_enabled else R.string.safe_mode_toast_disabled,
+                    Toast.LENGTH_SHORT,
+                ).show()
+                Log.i(TAG, "Safe mode -> $checked")
+            }
+        }
         findViewById<MaterialSwitch>(R.id.ios_ambient_switch).apply {
             isChecked = isIosAmbientEnabled()
             setOnCheckedChangeListener { _, checked ->

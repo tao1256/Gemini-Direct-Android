@@ -3,9 +3,12 @@ package com.webmini.app
 import android.content.Context
 import android.util.Log
 import android.webkit.WebView
+import androidx.webkit.ScriptHandler
 import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import com.webmini.app.webview.WebViewUtil
 import java.util.concurrent.ConcurrentHashMap
+import java.util.WeakHashMap
 import kotlin.concurrent.thread
 
 /**
@@ -31,6 +34,9 @@ internal object PageScripts {
 
     private val cache = ConcurrentHashMap<String, String>()
 
+    /** Main-thread owned handles for the hot-swappable document_start UI-fixes script. */
+    private val uiFixesHandlers = WeakHashMap<WebView, ScriptHandler>()
+
     // API 21-safe lock-free cache read/populate (avoids API 24+ computeIfAbsent).
     private fun load(context: Context, path: String): String {
         cache[path]?.let { return it }
@@ -44,7 +50,9 @@ internal object PageScripts {
         thread(name = "preload-js", isDaemon = true) {
             runCatching { load(appCtx, PAGE_OVERRIDES) }
             runCatching { load(appCtx, PAGE_READY_WATCHER) }
-            runCatching { load(appCtx, GEMINI_UI_FIXES) }
+            if (!appCtx.isSafeModeEnabled()) {
+                runCatching { load(appCtx, GEMINI_UI_FIXES) }
+            }
             if (SiteConfig.FOCUS_GUARD_ENABLED) {
                 runCatching { load(appCtx, FOCUS_GUARD) }
             }
@@ -58,6 +66,34 @@ internal object PageScripts {
     fun focusGuard(context: Context): String = load(context, FOCUS_GUARD)
 
     fun geminiUiFixes(context: Context): String = load(context, GEMINI_UI_FIXES)
+
+    /**
+     * Synchronizes the document_start UI-fixes script with the current safe-mode preference.
+     * Idempotent: safe mode removes an existing handle; leaving safe mode re-registers it.
+     */
+    fun syncDocumentStartUiFixes(webView: WebView, context: Context) {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
+        val safeMode = context.isSafeModeEnabled()
+        val existing = uiFixesHandlers[webView]
+        if (safeMode) {
+            if (existing != null) {
+                runCatching { existing.remove() }
+                uiFixesHandlers.remove(webView)
+            }
+        } else if (existing == null) {
+            try {
+                val geminiOnly = setOf("https://${SiteConfig.HOME_HOST}")
+                val handler = WebViewCompat.addDocumentStartJavaScript(
+                    webView,
+                    geminiUiFixes(context),
+                    geminiOnly,
+                )
+                uiFixesHandlers[webView] = handler
+            } catch (t: Throwable) {
+                Log.e(TAG, "addDocumentStartJavaScript(uiFixes) failed", t)
+            }
+        }
+    }
 
     /**
      * Registers the scripts to run at document start in every frame (main frame
@@ -74,12 +110,11 @@ internal object PageScripts {
         val context = webView.context
         try {
             val everywhere = setOf("*")
-            val geminiOnly = setOf("https://${SiteConfig.HOME_HOST}")
             WebViewCompat.addDocumentStartJavaScript(webView, pageOverrides(context), everywhere)
             if (mainWindow) {
                 WebViewCompat.addDocumentStartJavaScript(webView, pageReadyWatcher(context), everywhere)
-                // Scope UI fixes strictly to gemini.google.com to skip parsing on OAuth/third-party iframes.
-                WebViewCompat.addDocumentStartJavaScript(webView, geminiUiFixes(context), geminiOnly)
+                // Scope UI fixes strictly to gemini.google.com and honor safe mode (hot-swappable).
+                syncDocumentStartUiFixes(webView, context)
                 if (SiteConfig.FOCUS_GUARD_ENABLED) {
                     WebViewCompat.addDocumentStartJavaScript(webView, focusGuard(context), everywhere)
                 }

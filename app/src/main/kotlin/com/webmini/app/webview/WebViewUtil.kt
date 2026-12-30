@@ -8,6 +8,7 @@ import android.util.Log
 import android.webkit.WebView
 import android.widget.Toast
 import androidx.webkit.WebViewFeature
+import com.webmini.app.R
 import com.webmini.app.appPrefs
 
 /**
@@ -31,6 +32,14 @@ object WebViewUtil {
 
     /** SharedPreferences key for the user's chosen WebView package name. */
     const val PREF_WEBVIEW_IMPL = "webview_implementation"
+
+    /**
+     * SharedPreferences key holding the SDK level of the last failed WebView switch.
+     * Non-zero means the last attempt to switch to a custom provider failed and the
+     * app fell back to the system default. Shown once in WebViewManagerDialog and
+     * cleared when the dialog is dismissed (or when a later switch succeeds).
+     */
+    const val PREF_WEBVIEW_FALLBACK_SDK = "webview_fallback_sdk"
 
     /** Meta-data key Android itself uses to recognise a WebView provider. */
     private const val WEBVIEW_LIBRARY_META = "com.android.webview.WebViewLibrary"
@@ -133,12 +142,25 @@ object WebViewUtil {
             ?.let { pkg -> queryProvider(context, pkg)?.also { providers[pkg] = it } }
         if (custom != null) {
             customProvider = custom
-            try {
-                Hooker.hookServiceManagerService()
-            } catch (t: Throwable) {
-                Log.e(TAG, "hookServiceManagerService failed; falling back to default", t)
+            val hooked = Hooker.hookServiceManagerService()
+            if (!hooked) {
+                Log.w(
+                    TAG,
+                    "WebView switch to ${custom.packageName} unsupported on SDK ${Build.VERSION.SDK_INT}; " +
+                        "falling back to ${default.packageName}",
+                )
                 customProvider = null
-                Toast.makeText(context, "Failed to switch WebView: ${t.message}", Toast.LENGTH_LONG).show()
+                context.appPrefs.edit()
+                    .putString(PREF_WEBVIEW_IMPL, default.packageName)
+                    .putInt(PREF_WEBVIEW_FALLBACK_SDK, Build.VERSION.SDK_INT)
+                    .apply()
+                // One-time lightweight toast on the cold start where the fallback happens.
+                // The selection is reset to default, so later cold starts never re-enter this branch.
+                runCatching {
+                    Toast.makeText(context, R.string.webview_switch_fallback_toast, Toast.LENGTH_SHORT).show()
+                }
+            } else {
+                context.appPrefs.edit().remove(PREF_WEBVIEW_FALLBACK_SDK).apply()
             }
         }
         Log.i(TAG, "Selected WebView: ${currentProvider?.packageName ?: "?"}")

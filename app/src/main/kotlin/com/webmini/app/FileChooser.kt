@@ -4,7 +4,6 @@ import android.Manifest
 import android.app.Activity
 import android.content.Intent
 import android.net.Uri
-import android.os.SystemClock
 import android.provider.MediaStore
 import android.util.Log
 import android.webkit.ValueCallback
@@ -65,37 +64,34 @@ internal class FileChooser(private val activity: MainActivity) {
      */
     private fun handOverSharedFile(): Boolean {
         val share = activity.share
-        val hasAny = share.pendingShareFileUris != null || share.pendingShareFileUri != null
-        if (hasAny &&
-            SystemClock.elapsedRealtime() - share.pendingShareReceivedAt > ShareHandler.SHARE_ATTACH_WINDOW_MS
-        ) {
-            // The transaction is over. Drop the file so it can never hijack this or a later
-            // picker, and fall through to the system chooser so the user can still pick manually.
-            Log.i(TAG, "pending shared file expired (attach window closed)")
-            share.clearPending()
-        }
-        val files = share.pendingShareFileUris ?: share.pendingShareFileUri?.let { arrayOf(it) } ?: return false
-
-        if (SystemClock.elapsedRealtime() - share.lastFileInjectionAt < RETRIGGER_IGNORE_MS) {
-            Log.i(TAG, "ignoring site re-trigger after injection")
-            finish(null)
-            return true
-        }
-
-        Log.i(TAG, "onShowFileChooser: returning ${files.size} pending shared file(s)")
-        finish(files)
-        share.pendingShareFileUris = null
-        share.pendingShareFileUri = null
-        // A quirk of chatgpt.com, the framework's original site: it commits a pending attachment while the composer is focused
-        // shortly after the file lands, and drops it about a second later otherwise, so the
-        // composer is focused several times inside that window. Gemini does not need it, and
-        // the original Webmini never touched focus here.
-        if (SiteConfig.SHARE_AUTO_ATTACH) {
-            SETTLE_DELAYS_MS.forEach { delay ->
-                activity.webView.postDelayed(share::settleComposerAfterAutoAttach, delay)
+        when (val res = share.consumeFilesForChooser(RETRIGGER_IGNORE_MS)) {
+            ChooserHandoverResult.None -> return false
+            ChooserHandoverResult.Expired -> {
+                // The transaction is over. Drop the file so it can never hijack this or a later
+                // picker, and fall through to the system chooser so the user can still pick manually.
+                Log.i(TAG, "pending shared file expired (attach window closed)")
+                return false
+            }
+            ChooserHandoverResult.IgnoredRetrigger -> {
+                Log.i(TAG, "ignoring site re-trigger after injection")
+                finish(null)
+                return true
+            }
+            is ChooserHandoverResult.Files -> {
+                Log.i(TAG, "onShowFileChooser: returning ${res.uris.size} pending shared file(s)")
+                finish(res.uris)
+                // A quirk of chatgpt.com, the framework's original site: it commits a pending attachment while the composer is focused
+                // shortly after the file lands, and drops it about a second later otherwise, so the
+                // composer is focused several times inside that window. Gemini does not need it, and
+                // the original Webmini never touched focus here.
+                if (SiteConfig.SHARE_AUTO_ATTACH) {
+                    SETTLE_DELAYS_MS.forEach { delay ->
+                        activity.webView.postDelayed(share::settleComposerAfterAutoAttach, delay)
+                    }
+                }
+                return true
             }
         }
-        return true
     }
 
     private fun launch(includeCamera: Boolean) {

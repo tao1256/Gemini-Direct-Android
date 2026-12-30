@@ -104,6 +104,7 @@ class MainActivity : Activity() {
     private var lastSyncedMcpAutoAllow: Boolean? = null
     private var adoptedContextWrapper: android.content.MutableContextWrapper? = null
     private var adoptedBridge: DelegatingWebAppBridge? = null
+    private var adoptedFromPrewarmer = false
     internal var mainBridge: WebAppBridge? = null
     private var pendingQuickAskText: String? = null
     private var pendingQuickAskMountMcp = false
@@ -222,6 +223,7 @@ class MainActivity : Activity() {
         } else {
             null
         }
+        adoptedFromPrewarmer = adoptedHandle != null
         if (adoptedHandle != null) {
             adoptedContextWrapper = adoptedHandle.contextWrapper
             adoptedBridge = adoptedHandle.bridge
@@ -858,6 +860,7 @@ class MainActivity : Activity() {
         val targetMode = pendingQuickAskMode
         val targetModel = pendingQuickAskModel
         val targetThinking = pendingQuickAskThinking
+        val hasFallbackAttach = pendingQuickAskFallbackAttachUris.isNotEmpty()
         if (text == null && !mountMcp && !autoFocus && widgetAction == null && !hasAttach && preuploadedCount <= 0) return
         val view = webViewOrNull ?: return
         if (isFinishing || isDestroyed) return
@@ -877,6 +880,31 @@ class MainActivity : Activity() {
         pendingQuickAskThinking = null
         pendingQuickAskFallbackAttachUris = emptyList()
         share.markShareActive()
+        if (isSafeModeEnabled()) {
+            val hadAttach = hasAttach || preuploadedCount > 0 || hasFallbackAttach
+            share.clearOverlayLocalFiles()
+            if (widgetAction != null) {
+                Toast.makeText(this, "安全模式已停用快捷注入，请直接在页面操作", Toast.LENGTH_LONG).show()
+                return
+            }
+            val safeText = (text ?: "").trim()
+            if (safeText.isNotEmpty()) {
+                copyShareToClipboard(safeText)
+            }
+            if (safeText.isNotEmpty() || autoFocus) {
+                share.settleComposerAfterAutoAttach()
+            }
+            if (safeText.isNotEmpty() && hadAttach) {
+                Toast.makeText(this, "安全模式：文本已复制，请粘贴并点 + 号附加文件", Toast.LENGTH_LONG).show()
+            } else if (hadAttach) {
+                Toast.makeText(this, "安全模式：请点页面 + 号附加文件", Toast.LENGTH_LONG).show()
+            } else if (safeText.isNotEmpty()) {
+                Toast.makeText(this, "安全模式：内容已复制到剪贴板，请直接粘贴发送", Toast.LENGTH_LONG).show()
+            } else if (mountMcp) {
+                Toast.makeText(this, "安全模式已停用快捷注入，请直接在页面操作", Toast.LENGTH_LONG).show()
+            }
+            return
+        }
         // Ensure the latest custom MCP connector name is pushed to JS before any prefill/mount runs.
         syncRuntimeStateToWebView(view, force = true)
 
@@ -1186,19 +1214,18 @@ class MainActivity : Activity() {
         // silently hijack a later file-picker invocation — EXCEPT during an active
         // auto-Clash startup / Quick-Ask overlay handoff (ExternalControlActivity briefly covers us).
         if (!isWaitingForAutoClash() && !pendingQuickAskAttachReady && !pendingQuickAskAttachLoading) {
-            share.pendingShareFileUri = null
-            share.pendingShareFileUris = null
+            share.clearPendingFilesOnly(preserveIfSafeModeValid = isSafeModeEnabled())
         }
         if (::loadingScreen.isInitialized) loadingScreen.onStop()
         applyRendererPriority(foreground = false)
         val view = webViewOrNull
-        val allowBgWatch = !isEffectivePowerSaver() && isBackgroundNotifyEnabled() && LocalNotifier.hasPermission(this)
+        val allowBgWatch = !isSafeModeEnabled() && !isEffectivePowerSaver() && isBackgroundNotifyEnabled() && LocalNotifier.hasPermission(this)
         // Schedule default idle core stop unconditionally BEFORE evaluateJavascript so even if view == null,
         // JS throws, or user backgrounds within <80ms warmup, the core never stays alive forever.
         EmbeddedProxyManager.scheduleIdleStop(EMBEDDED_IDLE_STOP_MS)
         // Schedule fallback timer freeze BEFORE evaluateJavascript so async/sync callback always wins cleanly.
         mainHandler.removeCallbacks(pauseTimersRunnable)
-        val defaultFreezeDelay = if (isEffectivePowerSaver()) POWER_SAVER_FREEZE_DELAY_MS else BACKGROUND_FREEZE_DELAY_MS
+        val defaultFreezeDelay = if (isEffectivePowerSaver() || isSafeModeEnabled()) POWER_SAVER_FREEZE_DELAY_MS else BACKGROUND_FREEZE_DELAY_MS
         mainHandler.postDelayed(pauseTimersRunnable, defaultFreezeDelay)
         if (view != null) {
             mainHandler.removeCallbacks(pauseFallbackRunnable)
@@ -1287,6 +1314,7 @@ class MainActivity : Activity() {
      */
     internal fun scheduleInitialModelCatalogProbeIfNeeded(view: WebView, url: String?) {
         if (isFinishing || isDestroyed || initialCatalogProbeScheduled) return
+        if (isSafeModeEnabled()) return
         if (!isHomeOriginUrl(url)) return
         if (view !== webViewOrNull) return
         if (ModelCatalogStore.load(this).chat.models.isNotEmpty()) return
@@ -1390,6 +1418,7 @@ class MainActivity : Activity() {
      */
     internal fun runSilentCatalogProbe(fromQuickAsk: Boolean, force: Boolean) {
         if (isFinishing || isDestroyed) return
+        if (isSafeModeEnabled()) return
         val view = webViewOrNull ?: return
         if (!isHomeOriginUrl(view.url) || webClients.mainFrameLoadFailed) return
         val forceJs = if (force || fromQuickAsk) "true" else "false"
@@ -1579,6 +1608,9 @@ class MainActivity : Activity() {
         if (!skipDocumentStartScripts) {
             PageScripts.installAtDocumentStart(webView)
         }
+        // R2-SF-03: always sync the hot-swappable UI-fixes ScriptHandler, including the
+        // pre-warmer adoption path (skipDocumentStartScripts == true). Idempotent.
+        PageScripts.syncDocumentStartUiFixes(webView, this)
         applyRendererPriority(foreground = true)
         // Warm Safe Browsing asynchronously here (after passesWebViewPreLaunchChecks & early Clash boot)
         // so it never blocks App.onCreate() or breaks CrashTracker recovery!
@@ -1604,6 +1636,7 @@ class MainActivity : Activity() {
         val dead = webView
         adoptedBridge?.delegate = null
         adoptedBridge = null
+        adoptedFromPrewarmer = false
         adoptedContextWrapper?.baseContext = applicationContext
         adoptedContextWrapper = null
         webClients.cancelPendingCallbacks(dead)
@@ -1679,7 +1712,7 @@ class MainActivity : Activity() {
             setSupportMultipleWindows(true)
             javaScriptCanOpenWindowsAutomatically = true
 
-            userAgentString = SiteConfig.USER_AGENT
+            userAgentString = SiteConfig.resolveUserAgent(this@MainActivity)
 
             useWideViewPort = true
             loadWithOverviewMode = true
@@ -1823,6 +1856,7 @@ class MainActivity : Activity() {
 
     /** Pushes ambient, power-saver, MCP chip/name/auto-allow, and foreground active state to the live WebView without reloading. */
     internal fun syncRuntimeStateToWebView(view: WebView, force: Boolean = false) {
+        if (isSafeModeEnabled()) return
         val ambient = isIosAmbientEnabled()
         val saver = isEffectivePowerSaver()
         val active = isForeground
@@ -1869,6 +1903,15 @@ class MainActivity : Activity() {
 
     /** Settings "复制页面布局诊断": snapshot of the live page geometry, copied to the clipboard. */
     private fun runLayoutDiagnostics(view: WebView) {
+        if (isSafeModeEnabled()) {
+            val diag = JSONObject()
+                .put("safeMode", true)
+                .put("adoptedFromPrewarmer", adoptedFromPrewarmer)
+                .put("url", view.url ?: "")
+                .put("moduleHealth", JSONObject())
+            copyLayoutDiagnosticsText(diag.toString())
+            return
+        }
         view.evaluateJavascript(LAYOUT_DIAG_JS) { raw ->
             if (isFinishing || isDestroyed) return@evaluateJavascript
             val text = try {
@@ -1876,13 +1919,17 @@ class MainActivity : Activity() {
             } catch (t: Throwable) {
                 null
             } ?: "diag unavailable: $raw"
-            try {
-                val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
-                clipboard.setPrimaryClip(ClipData.newPlainText("layout-diag", text))
-                Toast.makeText(this, "布局诊断已复制到剪贴板（${text.length} 字）", Toast.LENGTH_LONG).show()
-            } catch (t: Throwable) {
-                Log.e(TAG, "layout diagnostics copy failed", t)
-            }
+            copyLayoutDiagnosticsText(text)
+        }
+    }
+
+    private fun copyLayoutDiagnosticsText(text: String) {
+        try {
+            val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+            clipboard.setPrimaryClip(ClipData.newPlainText("layout-diag", text))
+            Toast.makeText(this, "布局诊断已复制到剪贴板（${text.length} 字）", Toast.LENGTH_LONG).show()
+        } catch (t: Throwable) {
+            Log.e(TAG, "layout diagnostics copy failed", t)
         }
     }
 
@@ -1928,6 +1975,7 @@ class MainActivity : Activity() {
         webViewOrNull?.let { view ->
             // Settings changes apply immediately on return: page zoom & ambient toggle sync.
             view.applyPageZoomFromPrefs()
+            PageScripts.syncDocumentStartUiFixes(view, this)
             syncIosAmbientToWebView(view)
             if (consumePendingReload()) {
                 domHealthReloadScheduled = false
@@ -2158,6 +2206,7 @@ class MainActivity : Activity() {
         fun triggerBackgroundCatalogProbeIfNeeded(targetMode: String, force: Boolean = false): Boolean {
             val act = activeInstance?.get() ?: return false
             if (act.isFinishing || act.isDestroyed) return false
+            if (act.isSafeModeEnabled()) return false
             val cleanMode = ModelCatalogStore.sanitizeMode(targetMode).ifEmpty { ModelCatalog.MODE_CHAT }
             act.runOnUiThread {
                 if (act.isFinishing || act.isDestroyed) return@runOnUiThread

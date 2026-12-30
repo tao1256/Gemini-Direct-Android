@@ -36,6 +36,7 @@ const val PREF_INTERNAL_INTENT_TOKEN = "internal_intent_token"
 const val PREF_NOTIF_PROMPTED = "notif_permission_prompted"
 const val PREF_RECENT_CHATS = "recent_chat_shortcuts"
 const val PREF_MODEL_CATALOG_JSON = "cached_model_catalog_json"
+const val PREF_SAFE_MODE = "safe_mode_disable_ui_fixes"
 const val DEFAULT_PAGE_ZOOM = 95
 const val MIN_PAGE_ZOOM = 80
 const val MAX_PAGE_ZOOM = 110
@@ -261,4 +262,15 @@ internal fun Context.getLastConsumedQuickAskId(): String =
 
 internal fun Context.setLastConsumedQuickAskId(submitId: String) {
     appPrefs.edit().putString(PREF_LAST_CONSUMED_QUICK_ASK_ID, submitId).commit()
+}
+
+/**
+ * Safe mode: temporarily disables all page-enhancement scripts (UI fixes, MCP chip,
+ * model-menu probing) and falls back to the stock Gemini web page. Off by default.
+ */
+internal fun Context.isSafeModeEnabled(): Boolean =
+    appPrefs.getBoolean(PREF_SAFE_MODE, false)
+
+internal fun Context.setSafeModeEnabled(enabled: Boolean) {
+    appPrefs.edit().putBoolean(PREF_SAFE_MODE, enabled).apply()
 }

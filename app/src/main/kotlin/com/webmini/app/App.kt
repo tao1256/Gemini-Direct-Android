@@ -24,8 +24,8 @@ import com.webmini.app.webview.WebViewUtil
  *  4. [CrashTracker.init] bumps the crash counter. It is reset after the first
  *     successful page load.
  *
- * The hooks log and swallow their own failures, so no extra try/catch is needed
- * around them.
+ * The hooks never throw: each returns a Boolean result, and failures are logged
+ * here without blocking startup.
  */
 class App : Application() {
 
@@ -42,10 +42,14 @@ class App : Application() {
         runCatching { WebViewUtil.init(applicationContext) }
             .onFailure { Log.e(TAG, "WebViewUtil.init failed", it) }
 
-        Hooker.hookPackageManager(applicationContext)
+        if (!Hooker.hookPackageManager(applicationContext)) {
+            Log.w(TAG, "Hooker.hookPackageManager skipped (SDK=${android.os.Build.VERSION.SDK_INT})")
+        }
 
         if (appPrefs.getBoolean(PREF_WEBVIEW_OPTIMIZE, DEFAULT_WEBVIEW_OPTIMIZE)) {
-            Hooker.hookInstallContentProviders(applicationContext)
+            if (!Hooker.hookInstallContentProviders(applicationContext)) {
+                Log.w(TAG, "Hooker.hookInstallContentProviders skipped (SDK=${android.os.Build.VERSION.SDK_INT})")
+            }
         }
 
         CrashTracker.init(applicationContext)
