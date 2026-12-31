@@ -136,5 +136,14 @@
     <string name="update_notif_channel_desc">显示安装包下载进度与完成提醒</string>
     <string name="update_notif_cancel">取消下载</string>
     <string name="smart_image_compress_title">图片 / 视频 / Office 智能高清压缩</string>
-    <string name="smart_image_compress_summary">照片 >450KB 压至 2560px 高清；视频 >4MB 硬件极速压为 720p HEVC/H.264；PPTX/DOCX/XLSX >3MB 自动压缩内嵌大图（不改排版公式）；关闭可传原文件</string>
+    <string name="smart_image_compress_summary">照片 &gt;450KB 压至 2560px 高清；视频 &gt;4MB 硬件极速压为 720p HEVC/H.264；PPTX/DOCX/XLSX &gt;3MB 自动压缩内嵌大图及内嵌 MP4 视频（不改排版公式）；关闭可传原文件</string>
+    <string name="file_exceeds_gemini_limit_toast">文件超过 Gemini 100 MB 上传上限，已跳过</string>
+    <string name="file_exceeds_local_source_limit_toast">文件超过本地 250 MB 压缩上限，请先裁剪或压缩后再上传</string>
+    <string name="file_over_limit_badge">超100MB</string>
+    <string name="file_staging_wait_toast">大文件正在压缩处理中，请稍候…</string>
+    <string name="file_over_limit_dialog_title">文件超出 100 MB 上限</string>
+    <string name="file_over_limit_dialog_msg">以下附件压缩后仍超过 Gemini 网页版 100 MB 上传上限，无法直接发送：\n%1$s</string>
+    <string name="file_over_limit_dialog_remove">移除超限附件</string>
+    <string name="file_over_limit_dialog_send_rest">移除超限并发送其余</string>
+    <string name="file_over_limit_dialog_cancel">取消</string>
 </resources>

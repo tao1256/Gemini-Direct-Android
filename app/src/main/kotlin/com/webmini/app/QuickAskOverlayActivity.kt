@@ -66,6 +66,9 @@ class QuickAskOverlayActivity : Activity() {
         var name: String,
         var thumb: Bitmap? = null,
         var preuploadKey: Long = -1L,
+        var originalBytes: Long = 0L,
+        var finalBytes: Long = 0L,
+        var overLimit: Boolean = false,
     )
 
     private lateinit var container: View
@@ -111,6 +114,8 @@ class QuickAskOverlayActivity : Activity() {
     private var userModifiedMode = false
     private var userModifiedModelOrThinking = false
     private var submittedToMain = false
+    private var waitingForStagingBeforeSubmit = false
+    private var activeOverLimitDialog: android.app.AlertDialog? = null
     private var initialPrewarmFired = false
     private var waitingForSystemPicker = false
     private var isOverlayForeground = false
@@ -1164,13 +1169,37 @@ class QuickAskOverlayActivity : Activity() {
                 break
             }
             if (attachments.any { it.uri == uri }) continue
-            val mime = contentResolver.getType(uri) ?: "*/*"
+            // L1 (<100ms, zero-copy) precheck runs even in Safe Mode!
+            val precheck = StagedMediaCache.precheckUri(
+                context = applicationContext,
+                uri = uri,
+                allowInternalFileProvider = true,
+            )
+            when (precheck.status) {
+                StagedMediaCache.StagedFileStatus.OVER_GEMINI_LIMIT -> {
+                    Toast.makeText(this, R.string.file_exceeds_gemini_limit_toast, Toast.LENGTH_LONG).show()
+                    continue
+                }
+                StagedMediaCache.StagedFileStatus.OVER_LOCAL_SOURCE_LIMIT -> {
+                    Toast.makeText(this, R.string.file_exceeds_local_source_limit_toast, Toast.LENGTH_LONG).show()
+                    continue
+                }
+                StagedMediaCache.StagedFileStatus.BLOCKED_SECURITY -> continue
+                else -> Unit
+            }
+            val mime = contentResolver.getType(uri) ?: precheck.mimeType.ifEmpty { "*/*" }
             val name = resolveDisplayName(uri)
-            val item = AttachedItem(uri, mime, name)
+            val item = AttachedItem(
+                uri = uri,
+                mime = mime,
+                name = name,
+                originalBytes = precheck.originalBytes.coerceAtLeast(0L),
+            )
             attachments.add(item)
             newlyAdded.add(item)
         }
         if (newlyAdded.isNotEmpty()) {
+            ensurePreuploadStatusListener()
             WebViewPrewarmer.keepAlive(applicationContext)
             for (item in newlyAdded) {
                 startBackgroundPreupload(item)
@@ -1180,6 +1209,32 @@ class QuickAskOverlayActivity : Activity() {
             for (item in newlyAdded) {
                 if (isImageItem(item) || isVideoItem(item)) loadThumbnailAsync(item)
             }
+        }
+    }
+
+    private fun ensurePreuploadStatusListener() {
+        WebViewPrewarmer.setPreuploadStatusListener { snap ->
+            if (isFinishing || isDestroyed) return@setPreuploadStatusListener
+            val item = attachments.firstOrNull { it.preuploadKey == snap.key } ?: return@setPreuploadStatusListener
+            val prevOver = item.overLimit
+            item.originalBytes = snap.originalBytes.coerceAtLeast(item.originalBytes)
+            item.finalBytes = snap.finalBytes
+            item.overLimit = snap.isOverLimit
+            if (item.overLimit != prevOver) {
+                renderAttachmentState()
+            }
+            if (waitingForStagingBeforeSubmit && !hasLargeStagingAttachment()) {
+                waitingForStagingBeforeSubmit = false
+                submitToGemini()
+            }
+        }
+    }
+
+    private fun hasLargeStagingAttachment(): Boolean {
+        return attachments.any { item ->
+            item.preuploadKey > 0L &&
+                item.originalBytes > StagedMediaCache.GEMINI_MAX_UPLOAD_BYTES &&
+                WebViewPrewarmer.getPreuploadItemSnapshot(item.preuploadKey)?.isStaging == true
         }
     }
 
@@ -1320,6 +1375,7 @@ class QuickAskOverlayActivity : Activity() {
     }
 
     private fun removeAttachment(target: AttachedItem) {
+        waitingForStagingBeforeSubmit = false
         cancelBackgroundPreupload(target)
         val oldThumb = target.thumb
         target.thumb = null
@@ -1585,6 +1641,25 @@ class QuickAskOverlayActivity : Activity() {
 
                 chip.addView(iconView)
                 chip.addView(nameView)
+                if (item.overLimit) {
+                    val overBadge = TextView(this).apply {
+                        text = getString(R.string.file_over_limit_badge)
+                        textSize = 10f
+                        setTextColor(0xFFFFFFFF.toInt())
+                        setPadding((5 * d).toInt(), (2 * d).toInt(), (5 * d).toInt(), (2 * d).toInt())
+                        background = android.graphics.drawable.GradientDrawable().apply {
+                            setColor(0xFFD93025.toInt())
+                            cornerRadius = 6f * d
+                        }
+                        layoutParams = LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.WRAP_CONTENT,
+                            LinearLayout.LayoutParams.WRAP_CONTENT,
+                        ).apply {
+                            marginStart = (5 * d).toInt()
+                        }
+                    }
+                    chip.addView(overBadge)
+                }
                 chip.addView(removeBtn)
                 attachList.addView(chip)
             }
@@ -1696,6 +1771,63 @@ class QuickAskOverlayActivity : Activity() {
         val text = input.text?.toString()?.trim().orEmpty()
         val hasFiles = attachments.isNotEmpty()
         if (text.isEmpty() && !hasFiles && !mountMcp) return
+
+        // Sync latest preupload snapshots before L3a / L3b checks (STRICTLY BEFORE submittedToMain = true — SF-05!).
+        for (item in attachments) {
+            if (item.preuploadKey > 0L) {
+                val snap = WebViewPrewarmer.getPreuploadItemSnapshot(item.preuploadKey)
+                if (snap != null) {
+                    item.originalBytes = snap.originalBytes.coerceAtLeast(item.originalBytes)
+                    item.finalBytes = snap.finalBytes
+                    item.overLimit = snap.isOverLimit
+                }
+            }
+        }
+        // L3a: Large (>100MB) compressible attachment is still STAGING -> wait in place cleanly.
+        if (hasLargeStagingAttachment()) {
+            waitingForStagingBeforeSubmit = true
+            Toast.makeText(this, R.string.file_staging_wait_toast, Toast.LENGTH_SHORT).show()
+            return
+        }
+        waitingForStagingBeforeSubmit = false
+
+        // L3b: Post-compression >100MB attachment(s) -> AlertDialog strictly BEFORE locking submittedToMain/sendBtn (SF-05).
+        val overLimitItems = attachments.filter { it.overLimit }
+        if (overLimitItems.isNotEmpty()) {
+            renderAttachmentState()
+            val names = overLimitItems.joinToString("\n") { "• ${it.name}" }
+            val hasValidRemaining = text.isNotEmpty() || mountMcp || attachments.size > overLimitItems.size
+            val posLabel = if (hasValidRemaining) {
+                getString(R.string.file_over_limit_dialog_send_rest)
+            } else {
+                getString(R.string.file_over_limit_dialog_remove)
+            }
+            activeOverLimitDialog?.dismiss()
+            activeOverLimitDialog = android.app.AlertDialog.Builder(this)
+                .setTitle(R.string.file_over_limit_dialog_title)
+                .setMessage(getString(R.string.file_over_limit_dialog_msg, names))
+                .setPositiveButton(posLabel) { _, _ ->
+                    activeOverLimitDialog = null
+                    for (bad in overLimitItems) {
+                        cancelBackgroundPreupload(bad)
+                        attachments.remove(bad)
+                        val b = bad.thumb
+                        bad.thumb = null
+                        if (b != null && !b.isRecycled) b.recycle()
+                    }
+                    renderAttachmentState()
+                    renderSendState()
+                    if (hasValidRemaining && !isFinishing && !isDestroyed) {
+                        submitToGemini()
+                    }
+                }
+                .setNegativeButton(R.string.file_over_limit_dialog_cancel) { _, _ ->
+                    activeOverLimitDialog = null
+                }
+                .show()
+            return
+        }
+
         submittedToMain = true
         sendBtn.isEnabled = false
         // ALWAYS reconcile with WebViewPrewarmer even when attachments is empty (e.g. user added
@@ -1801,6 +1933,10 @@ class QuickAskOverlayActivity : Activity() {
     }
 
     override fun onDestroy() {
+        waitingForStagingBeforeSubmit = false
+        WebViewPrewarmer.setPreuploadStatusListener(null)
+        runCatching { activeOverLimitDialog?.dismiss() }
+        activeOverLimitDialog = null
         if (::modelMenu.isInitialized) {
             modelMenu.removeCallbacks(autoHideModelMenuRunnable)
             modelMenu.removeCallbacks(modelCatalogLoadTimeoutRunnable)

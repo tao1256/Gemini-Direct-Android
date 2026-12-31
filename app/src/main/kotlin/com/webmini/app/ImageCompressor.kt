@@ -526,7 +526,7 @@ internal object ImageCompressor {
     }
 
     /** Fast pre-filter before decoding: explicitly rejects non-image MIMEs (PDF/Office/video/audio/GIF/SVG). */
-    private fun isCandidateImage(mime: String, name: String): Boolean {
+    internal fun isCandidateImage(mime: String, name: String): Boolean {
         val normMime = mime.lowercase().substringBefore(';').trim()
         if (normMime.isNotEmpty() && normMime != "*/*" && normMime != "application/octet-stream") {
             if (!normMime.startsWith("image/")) return false

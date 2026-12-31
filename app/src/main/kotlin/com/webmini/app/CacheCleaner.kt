@@ -24,6 +24,7 @@ internal object CacheCleaner {
             ImageCompressor.sweepStaleCache(appCtx)
             VideoCompressor.sweepStaleCache(appCtx)
             OfficeCompressor.sweepStaleCache(appCtx)
+            StagedMediaCache.sweepStaleCache(appCtx)
             com.webmini.app.webview.UpdateChecker.sweepUpdateCache(appCtx)
         }
     }

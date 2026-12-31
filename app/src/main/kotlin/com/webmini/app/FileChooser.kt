@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Activity
 import android.content.Intent
 import android.net.Uri
+import android.os.SystemClock
 import android.provider.MediaStore
 import android.util.Log
 import android.webkit.ValueCallback
@@ -27,8 +28,54 @@ internal class FileChooser(private val activity: MainActivity) {
     private var pendingCameraUri: Uri? = null
     private var pendingCameraFile: File? = null
 
+    /** Track B adopted staged URI armed before `webClients.attachTo(webView)` (R2-SF-02). */
+    private var pendingAdoptUri: Uri? = null
+    private var pendingAdoptLeaseId: String = ""
+    private var pendingAdoptArmedAtMs: Long = 0L
+
     /** The system picker is waiting for the camera permission prompt. */
     private var waitingForCameraPermission = false
+
+    /**
+     * Arms a single pre-staged large file URI handed off from [WebViewPrewarmer] during adoption.
+     * Must be called BEFORE `webClients.attachTo(webView)`. Auto-expires after [ADOPT_PENDING_URI_TTL_MS]
+     * and always releases its [StagedMediaCache] lease on consume, expiry, or [release] (R2-SF-02).
+     */
+    fun armAdoptPendingUri(contentUri: Uri, leaseId: String) {
+        clearAdoptedPendingUri()
+        pendingAdoptUri = contentUri
+        pendingAdoptLeaseId = leaseId
+        pendingAdoptArmedAtMs = SystemClock.elapsedRealtime()
+        Log.i(TAG, "FileChooser: armed adopted pending URI (ttl=${ADOPT_PENDING_URI_TTL_MS}ms)")
+    }
+
+    /** Returns true if a Track B adopted staged URI is currently armed and within its 8s TTL. */
+    internal fun hasArmedAdoptedUri(): Boolean {
+        if (pendingAdoptUri == null) return false
+        return isAdoptedUriFresh(pendingAdoptArmedAtMs, SystemClock.elapsedRealtime())
+    }
+
+    private fun clearAdoptedPendingUri() {
+        val oldLease = pendingAdoptLeaseId
+        pendingAdoptUri = null
+        pendingAdoptLeaseId = ""
+        pendingAdoptArmedAtMs = 0L
+        if (oldLease.isNotEmpty()) {
+            StagedMediaCache.release(oldLease)
+        }
+    }
+
+    private fun consumeAdoptedPendingUri(): Uri? {
+        val uri = pendingAdoptUri ?: return null
+        val armedAt = pendingAdoptArmedAtMs
+        clearAdoptedPendingUri()
+        val nowMs = SystemClock.elapsedRealtime()
+        if (!isAdoptedUriFresh(armedAt, nowMs)) {
+            Log.i(TAG, "FileChooser: adopted pending URI expired (age=${nowMs - armedAt}ms > ${ADOPT_PENDING_URI_TTL_MS}ms)")
+            return null
+        }
+        return uri
+    }
 
     /** Returns true: the request is always taken, even if it ends up cancelled. */
     fun open(source: WebView, newCallback: ValueCallback<Array<Uri>>): Boolean {
@@ -37,7 +84,19 @@ internal class FileChooser(private val activity: MainActivity) {
         callback?.onReceiveValue(null)
         callback = newCallback
 
-        if (source === activity.webViewOrNull && handOverSharedFile()) return true
+        if (source === activity.webViewOrNull) {
+            val adopted = consumeAdoptedPendingUri()
+            if (adopted != null) {
+                Log.i(TAG, "onShowFileChooser: returning adopted pre-staged file URI")
+                // MF-03: Atomically clear any same-batch fileUris in ShareHandler.store and stamp
+                // lastFileInjectionAtMs so re-triggers within 4s or manual "+" picks within 60s
+                // can never re-upload or hijack the user's picker.
+                activity.share.consumeFilesForChooser(RETRIGGER_IGNORE_MS)
+                finish(arrayOf(adopted))
+                return true
+            }
+            if (handOverSharedFile()) return true
+        }
         // A popup's chooser (an OAuth page, or a popup-embedded input) deliberately skips the
         // pending share: the file was shared to the main composer, and only the main WebView's
         // attach flow may consume it.
@@ -155,10 +214,11 @@ internal class FileChooser(private val activity: MainActivity) {
                 ?.let { arrayOf(it) }
         }
         forgetCameraFile(delete = false)
-        if (results == null || results.isEmpty() || !activity.isSmartImageCompressEnabled()) {
+        if (results == null || results.isEmpty()) {
             finish(results)
             return true
         }
+        val allowCompression = activity.isSmartImageCompressEnabled()
         val myToken = sessionToken.incrementAndGet()
         val tokenRef = sessionToken
         val inFlightRef = inFlightCallback
@@ -168,34 +228,61 @@ internal class FileChooser(private val activity: MainActivity) {
         val appCtx = activity.applicationContext
         val activityRef = java.lang.ref.WeakReference(activity)
         kotlin.concurrent.thread(name = "chooser-media-compress", isDaemon = true) {
-            val optimized = try {
-                Array(results.size) { i ->
-                    if (myToken != tokenRef.get()) {
-                        results[i]
-                    } else {
-                        val afterImg = ImageCompressor.compressUriIfNeeded(appCtx, results[i])
-                        if (afterImg !== results[i] || myToken != tokenRef.get()) {
-                            afterImg
-                        } else {
-                            val afterVid = VideoCompressor.compressUriIfNeeded(appCtx, results[i]) { myToken != tokenRef.get() }
-                            if (afterVid !== results[i] || myToken != tokenRef.get()) {
-                                afterVid
-                            } else {
-                                OfficeCompressor.compressUriIfNeeded(appCtx, results[i]) { myToken != tokenRef.get() }
-                            }
+            val accepted = mutableListOf<Uri>()
+            var hitOverLimit = false
+            var hitSecurityBlock = false
+            try {
+                for (uri in results) {
+                    if (myToken != tokenRef.get()) break
+                    val staged = StagedMediaCache.acquireOrCompress(
+                        context = appCtx,
+                        uri = uri,
+                        sessionNonce = "chooser_$myToken",
+                        allowInternalFileProvider = true,
+                        isCancelled = { myToken != tokenRef.get() },
+                        allowCompression = allowCompression,
+                    )
+                    if (staged.leaseId.isNotEmpty()) {
+                        // 12-min idle TTL keeps the staged file alive while Chromium streams it.
+                        StagedMediaCache.release(staged.leaseId)
+                    }
+                    when (staged.status) {
+                        StagedMediaCache.StagedFileStatus.READY_SMALL,
+                        StagedMediaCache.StagedFileStatus.READY_LARGE_STREAM -> {
+                            accepted.add(staged.contentUri ?: uri)
                         }
+                        StagedMediaCache.StagedFileStatus.OVER_GEMINI_LIMIT,
+                        StagedMediaCache.StagedFileStatus.OVER_LOCAL_SOURCE_LIMIT -> {
+                            hitOverLimit = true
+                        }
+                        StagedMediaCache.StagedFileStatus.BLOCKED_SECURITY -> {
+                            hitSecurityBlock = true
+                        }
+                        StagedMediaCache.StagedFileStatus.FAILED -> {
+                            // R2-NH-02: only FAILED falls back to the original URI.
+                            accepted.add(uri)
+                        }
+                        StagedMediaCache.StagedFileStatus.CANCELLED -> break
                     }
                 }
             } catch (t: Throwable) {
                 Log.w(TAG, "FileChooser compression failed; returning original URIs", t)
-                results
+                if (accepted.isEmpty() && !hitOverLimit && !hitSecurityBlock) {
+                    accepted.addAll(results)
+                }
             }
+            val finalArray: Array<Uri>? = if (accepted.isEmpty()) null else accepted.toTypedArray()
             val act = activityRef.get()
             if (act != null && !act.isFinishing && !act.isDestroyed) {
                 act.runOnUiThread {
                     if (myToken == tokenRef.get() && inFlightRef.compareAndSet(pendingCallback, null)) {
                         if (!act.isFinishing && !act.isDestroyed) {
-                            pendingCallback?.onReceiveValue(optimized)
+                            if (hitOverLimit) {
+                                act.longToast(act.getString(R.string.file_exceeds_gemini_limit_toast))
+                            } else if (hitSecurityBlock && finalArray == null) {
+                                act.longToast("Cannot read the selected file")
+                            }
+                            pendingCallback?.onReceiveValue(finalArray)
                         } else {
                             pendingCallback?.onReceiveValue(null)
                         }
@@ -217,6 +304,7 @@ internal class FileChooser(private val activity: MainActivity) {
     /** Drops any pending or in-flight callback cleanly (activity teardown). */
     fun release() {
         sessionToken.incrementAndGet()
+        clearAdoptedPendingUri()
         val inFlight = inFlightCallback.getAndSet(null)
         val pending = callback
         callback = null
@@ -237,12 +325,25 @@ internal class FileChooser(private val activity: MainActivity) {
         pendingCameraFile = null
     }
 
-    private companion object {
+    internal companion object {
         const val TAG = SiteConfig.LOG_TAG
 
         /** The site may re-open its file input right after a programmatic attach; that must not attach twice. */
         const val RETRIGGER_IGNORE_MS = 4000L
 
+        /** R2-SF-02: TTL for Track B adopted pending URI before auto-expiring and releasing lease. */
+        const val ADOPT_PENDING_URI_TTL_MS = 8_000L
+
         val SETTLE_DELAYS_MS = longArrayOf(200, 500, 900, 1400)
+
+        /** Pure JVM helper (R2-SF-02): verifies whether an armed Track B URI is still within its 8s TTL. */
+        internal fun isAdoptedUriFresh(
+            armedAtMs: Long,
+            nowMs: Long,
+            ttlMs: Long = ADOPT_PENDING_URI_TTL_MS,
+        ): Boolean {
+            val ageMs = nowMs - armedAtMs
+            return ageMs in 0L..ttlMs
+        }
     }
 }

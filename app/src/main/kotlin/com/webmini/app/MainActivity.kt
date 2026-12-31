@@ -27,6 +27,7 @@ import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsetsController
@@ -113,6 +114,7 @@ class MainActivity : Activity() {
     private var pendingQuickAskAction: String? = null
     private var pendingQuickAskAttachReady = false
     private var pendingQuickAskAttachLoading = false
+    private var pendingQuickAskAttachCount = 0
     private var pendingQuickAskPreuploadedCount = 0
     private var pendingQuickAskMode: String? = null
     private var pendingQuickAskModel: String? = null
@@ -267,6 +269,13 @@ class MainActivity : Activity() {
         loadingScreen.updateLogoForTheme()
         loadingScreen.startLogoAnimation()
 
+        // Arm any Track B pre-staged large file URI STRICTLY BEFORE webClients.attachTo(webView)!
+        val adoptedTrackBHandoff = adoptedHandle?.pendingChooserHandOff
+        if (adoptedTrackBHandoff != null) {
+            adoptedHandle.pendingChooserHandOff = null
+            fileChooser.armAdoptPendingUri(adoptedTrackBHandoff.contentUri, adoptedTrackBHandoff.leaseId)
+        }
+
         // Also called again if the renderer ever dies (see recreateMainWebView).
         setupMainWebView(skipDocumentStartScripts = adoptedHandle != null)
 
@@ -275,7 +284,11 @@ class MainActivity : Activity() {
 
         // Launcher shortcut "发起新对话", notification Quick-Ask banner, or recent-chat shortcut.
         val prewarmPageUsable = adoptedHandle != null && !adoptedHandle.loadFailed && adoptedHandle.pageFinished
-        val quickAskLaunch = consumeQuickAskIntent(intent, prewarmPageUsable = prewarmPageUsable)
+        val quickAskLaunch = consumeQuickAskIntent(
+            intent,
+            prewarmPageUsable = prewarmPageUsable,
+            adoptedTrackBHandoff = adoptedTrackBHandoff,
+        )
         val newChatShortcut = !quickAskLaunch && consumeNewChatAction(intent)
         val openChatUrl = if (quickAskLaunch || newChatShortcut) null else consumeOpenChatUrl(intent)
         val deferForAutoClash = !useEmbeddedEarly && (clashBootedEarly || ClashAutoBridge.willAutoStart(this))
@@ -626,6 +639,7 @@ class MainActivity : Activity() {
             pendingQuickAskPreuploadedCount = 0
             pendingQuickAskFallbackAttachUris = emptyList()
             pendingQuickAskAttachReady = false
+            pendingQuickAskAttachCount = fallbackUris.size
             pendingQuickAskAttachLoading = true
             share.cancelOverlayStaging()
             share.stageOverlayFiles(fallbackUris) { ok ->
@@ -715,7 +729,11 @@ class MainActivity : Activity() {
     private var lastQuickAskConsumedAtMs: Long = 0L
 
     @Suppress("DEPRECATION")
-    private fun consumeQuickAskIntent(intent: Intent?, prewarmPageUsable: Boolean = false): Boolean {
+    private fun consumeQuickAskIntent(
+        intent: Intent?,
+        prewarmPageUsable: Boolean = false,
+        adoptedTrackBHandoff: WebViewPrewarmer.PendingChooserHandOff? = null,
+    ): Boolean {
         val target = intent ?: return false
         if (target.action != LocalNotifier.ACTION_QUICK_ASK) return false
         // Never replay a saved ACTION_QUICK_ASK base intent when Android relaunches the task from Recents!
@@ -825,6 +843,7 @@ class MainActivity : Activity() {
             pendingQuickAskAutoSend = autoSend && widgetAction == null
             pendingQuickAskAction = widgetAction
             pendingQuickAskAttachReady = false
+            pendingQuickAskAttachCount = attachUris.size
             pendingQuickAskAttachLoading = attachUris.isNotEmpty()
             pendingQuickAskPreuploadedCount = preuploadedCount
             pendingQuickAskMode = targetMode.ifEmpty { null }
@@ -832,11 +851,19 @@ class MainActivity : Activity() {
             pendingQuickAskThinking = targetThinking.ifEmpty { null }
             pendingQuickAskFallbackAttachUris = if (preuploadedCount > 0) fallbackAllUris else emptyList()
             if (attachUris.isNotEmpty()) {
-                share.stageOverlayFiles(attachUris) { ok ->
+                // SF-04: Track B single-attachment fast path — reuse the already-armed handoff directly
+                // instead of re-compressing a no-lastModified WeChat/QQ URI and blowing past the 8s TTL!
+                if (prewarmPageUsable && adoptedTrackBHandoff != null && attachUris.size == 1 && preuploadedCount == 0) {
+                    Log.i(TAG, "consumeQuickAskIntent: reusing Track B armed handoff (${adoptedTrackBHandoff.displayName}), skipping duplicate staging")
                     pendingQuickAskAttachLoading = false
-                    pendingQuickAskAttachReady = ok
-                    if (initialLoadComplete && isForeground && !isWebViewPaused && !timersPaused) {
-                        webViewOrNull?.let { dispatchPendingQuickAskIfHealthy(it) }
+                    pendingQuickAskAttachReady = true
+                } else {
+                    share.stageOverlayFiles(attachUris) { ok ->
+                        pendingQuickAskAttachLoading = false
+                        pendingQuickAskAttachReady = ok
+                        if (initialLoadComplete && isForeground && !isWebViewPaused && !timersPaused) {
+                            webViewOrNull?.let { dispatchPendingQuickAskIfHealthy(it) }
+                        }
                     }
                 }
             }
@@ -856,6 +883,7 @@ class MainActivity : Activity() {
         val autoSend = pendingQuickAskAutoSend
         val widgetAction = pendingQuickAskAction
         val hasAttach = pendingQuickAskAttachReady
+        val expectedNewAttachCount = if (hasAttach) pendingQuickAskAttachCount.coerceAtLeast(1) else 0
         val preuploadedCount = pendingQuickAskPreuploadedCount
         val targetMode = pendingQuickAskMode
         val targetModel = pendingQuickAskModel
@@ -874,6 +902,7 @@ class MainActivity : Activity() {
         pendingQuickAskAutoSend = false
         pendingQuickAskAction = null
         pendingQuickAskAttachReady = false
+        pendingQuickAskAttachCount = 0
         pendingQuickAskPreuploadedCount = 0
         pendingQuickAskMode = null
         pendingQuickAskModel = null
@@ -941,7 +970,7 @@ class MainActivity : Activity() {
                 val targetView = webViewOrNull ?: return@pumpOverlayFilesToWebView
                 val jsHasPumped = if (pumped) "true" else "false"
                 targetView.evaluateJavascript(
-                    "try{window.__geminiPrefillPrompt&&window.__geminiPrefillPrompt($jsText,$jsMount,$jsFocus,$jsSend,true,$jsHasPumped,$preuploadedCount,$jsTargetModel,$jsTargetThinking,$jsTargetMode)}catch(e){}",
+                    "try{window.__geminiPrefillPrompt&&window.__geminiPrefillPrompt($jsText,$jsMount,$jsFocus,$jsSend,true,$jsHasPumped,$preuploadedCount,$jsTargetModel,$jsTargetThinking,$jsTargetMode,$expectedNewAttachCount)}catch(e){}",
                     null,
                 )
             }
@@ -949,7 +978,7 @@ class MainActivity : Activity() {
         }
 
         view.evaluateJavascript(
-            "try{window.__geminiPrefillPrompt&&window.__geminiPrefillPrompt($jsText,$jsMount,$jsFocus,$jsSend,false,false,$preuploadedCount,$jsTargetModel,$jsTargetThinking,$jsTargetMode)}catch(e){}",
+            "try{window.__geminiPrefillPrompt&&window.__geminiPrefillPrompt($jsText,$jsMount,$jsFocus,$jsSend,false,false,$preuploadedCount,$jsTargetModel,$jsTargetThinking,$jsTargetMode,0)}catch(e){}",
             null,
         )
         if (autoFocus && !autoSend && !hasAttach && preuploadedCount <= 0) {
@@ -963,6 +992,66 @@ class MainActivity : Activity() {
                 }
             }, 320L)
         }
+    }
+
+    internal fun onJsOverlayUploadFailed(reason: String) {
+        if (isFinishing || isDestroyed) return
+        Log.w(TAG, "Quick-Ask overlay upload fallback failed: $reason")
+        Toast.makeText(this, "未能自动打开文件上传入口，请点页面 + 号手动附加文件", Toast.LENGTH_LONG).show()
+    }
+
+    internal fun onJsPreuploadStreamDone(uploadKey: Long, ok: Boolean, detail: String) {
+        if (isFinishing || isDestroyed) return
+        Log.i(TAG, "MainActivity stream preupload ack key=$uploadKey ok=$ok detail=$detail")
+    }
+
+    internal fun onJsMcpMountDegraded() {
+        if (isFinishing || isDestroyed) return
+        Log.w(TAG, "MCP connector auto-mount degraded; aborted auto-send to protect draft")
+        Toast.makeText(this, "MCP 连接器未能自动挂载，已中止自动发送，请确认后手动发送", Toast.LENGTH_LONG).show()
+    }
+
+    internal fun onJsRequestNativeTapAt(cssX: Float, cssY: Float) {
+        if (isSafeModeEnabled() || isFinishing || isDestroyed) return
+        if (!fileChooser.hasArmedAdoptedUri() && !share.store.snapshot().hasFiles) {
+            Log.w(TAG, "onJsRequestNativeTapAt: blocked (no armed adopted URI or pending shared files)")
+            return
+        }
+        val wv = webViewOrNull ?: return
+        val density = wv.resources.displayMetrics.density
+        val coords = WebViewPrewarmer.computeMotionEventCoords(cssX, cssY, density, wv.width, wv.height)
+        if (coords == null) {
+            Log.w(
+                TAG,
+                "onJsRequestNativeTapAt: coords out of bounds (css=$cssX,$cssY density=$density view=${wv.width}x${wv.height})",
+            )
+            return
+        }
+        val (px, py) = coords
+        Log.i(TAG, "onJsRequestNativeTapAt: dispatching native tap at px=($px, $py) css=($cssX, $cssY) view=${wv.width}x${wv.height}")
+        val downTime = SystemClock.uptimeMillis()
+        var downEvent: MotionEvent? = null
+        try {
+            downEvent = MotionEvent.obtain(downTime, downTime, MotionEvent.ACTION_DOWN, px, py, 0)
+            wv.dispatchTouchEvent(downEvent)
+        } catch (t: Throwable) {
+            Log.w(TAG, "onJsRequestNativeTapAt: ACTION_DOWN failed", t)
+            return
+        } finally {
+            downEvent?.recycle()
+        }
+        wv.postDelayed({
+            if (isFinishing || isDestroyed || webViewOrNull !== wv) return@postDelayed
+            var upEvent: MotionEvent? = null
+            try {
+                upEvent = MotionEvent.obtain(downTime, SystemClock.uptimeMillis(), MotionEvent.ACTION_UP, px, py, 0)
+                wv.dispatchTouchEvent(upEvent)
+            } catch (t: Throwable) {
+                Log.w(TAG, "onJsRequestNativeTapAt: ACTION_UP failed", t)
+            } finally {
+                upEvent?.recycle()
+            }
+        }, 35L)
     }
 
     /**

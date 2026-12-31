@@ -36,7 +36,7 @@
   <img src="https://img.shields.io/github/actions/workflow/status/tao1256/Gemini-Direct-Android/build-apk.yml?label=CI&logo=github" alt="CI Status">
 </p>
 
-**[📥 下载最新版 APK (v6.2.2)](https://github.com/tao1256/Gemini-Direct-Android/releases/latest)** · **[✨ 核心亮点](#-核心功能)** · **[⚡ 3 步上手](#-3-步快速上手)** · **[💻 手机连电脑 MCP](docs/MCP_GUIDE.md)** · **[🛡️ 安全红线](#-安全与隐私红线)** · **[📋 更新日志](CHANGELOG.md)**
+**[📥 下载最新版 APK (v6.2.3)](https://github.com/tao1256/Gemini-Direct-Android/releases/latest)** · **[✨ 核心亮点](#-核心功能)** · **[⚡ 3 步上手](#-3-步快速上手)** · **[💻 手机连电脑 MCP](docs/MCP_GUIDE.md)** · **[🛡️ 安全红线](#-安全与隐私红线)** · **[📋 更新日志](CHANGELOG.md)**
 
 <br>
 

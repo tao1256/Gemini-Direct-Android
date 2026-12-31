@@ -2,6 +2,16 @@
 
 All notable changes to **Gemini Direct for Android** are documented in this file.
 
+## [v6.2.3] - 2026-12-31
+### Added
+- **百兆课件 / 大 Office 文档深度压缩（含内嵌 MP4 强 H.264 转码）**：`OfficeCompressor` 支持流式压缩 PPTX/DOCX/XLSX 内嵌大视频（`ppt/word/xl/media/*.mp4`，复用 `VideoCompressor(preferAvc = true)` 强制输出 H.264/AVC 确保 Windows PowerPoint / WPS 跨端零黑屏，以 `STORED` + 预计算 CRC32 原路径无损回写）以及大体积无损 PNG 降采样（体积反涨自动回退原图），实测 `171.4 MB` 教学 PPTX 约 15 秒压至 `86.8 MB` 跨过 Google 100 MB 单文件限制；新增单视频独立预算止损、单图 >25 MB 透传不连坐、动态 ZIP 炸弹防线（含 `ppt/media/` 非支持条目封堵）、磁盘剩余空间前置守卫与 6 位 SHA-256 脱敏日志。
+- **大文件零内存离屏流式预上传（轨道 A + 轨道 B 无缝领养）**：新增 API 21 兼容的单飞压缩与引用计数租约缓存 `StagedMediaCache`（对齐 **250 MB** 可压缩源上限、12 分钟空闲 TTL 与唯一删盘权），彻底消除预热器与 `ShareHandler` 二次拷贝及二次压缩；`WebViewPrewarmer` 挂载离屏 `PrewarmChromeClient`，对压缩后 `16–100 MB` 大文件通过合成原生 `MotionEvent` 在后台直接触发流式预上传（轨道 A），点发送零白屏无缝领养上传进度，失败自动降级至前台原生手势零二次压缩直传（轨道 B）；压缩中（`STAGING`）切换「对话 / 任务」模式不再误取消，原地续跑。
+- **全入口 100 MB 超限三级守卫**：小组件（L1 `<100 ms` 零拷贝预检、L2 压后红标提示、L3a 压缩中点发送原地等待、L3b 超限选择弹窗不锁发送按钮）、主界面 `+` 直选与外部系统分享统一接入 100 MB 守卫闭环；安全模式保持零后台压缩与零 JS 预上传。
+- **新增 16 项高覆盖 JVM 单元测试（总计 8 套 73 项全绿）**：新增 `OfficeCompressorTest`（5 项）、`StagedMediaCacheTest`（6 项，含 4 线程并发租约/清扫压测）与 `WebViewPrewarmerStateTest`（5 项，含切模式分类与 `FileChooser` 8 s TTL 边界）；扩展 `scripts/check-es5.py` 静态符号门禁。
+### Fixed & Hardened
+- **彻底修复大文件 `+ → 文件` 菜单上传失效（适配 Gemini 新版 Base UI 与 Chromium 133 User Activation）**：剔除 `<mat-icon>` 图标连字、移除中文后失效 `\b`、适配非 `.cdk-overlay-pane` 的 Base UI `[role="menu"]`/`[role="menuitem"]` 容器并修正 `aria-label` 含 `"code"` 误杀；前台大文件兜底升级为经同源与待传文件门禁保护的原生 `MotionEvent` 点击（含菜单动画稳定等待、异步 `ACTION_UP` 与自动补点重试），绕开 Chromium 133 对无手势 JS `.click()` 的静默拦截。
+- **加固混合多附件发送门禁与 MCP 挂载竞态**：修复 `scheduleAutoSend` 在已有预上传气泡或旧草稿附件时提前点发送丢附件问题；修复 `FileChooser` 消费领养 URI 后同步清空 `ShareHandler` 防重入劫持；`mountMcpConnector` 回调串行化，挂载失败时仅定向剥离尾部 `@名称` 保全用户既有草稿并中止自动发送。
+
 ## [v6.2.2] - 2026-12-30
 ### Added
 - **应急「安全模式（停用页面增强脚本）」开关（默认关闭，不杀进程热生效）**：在「设置 → 内核与系统」中新增一键安全降级开关；开启后通过 `PageScripts.syncDocumentStartUiFixes()` 卸载 `document_start` 增强脚本并热刷新主界面，瞬间退回官方原版 Gemini 网页（保留内置代理与登录态），桌面小组件、后台预热、多图分享与省电冻结全链路同步优雅降级；关闭开关立即热恢复全部增强能力。

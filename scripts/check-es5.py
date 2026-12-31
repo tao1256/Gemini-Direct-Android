@@ -221,15 +221,18 @@ def check_source(src, filename):
             while j < n and is_ident_part(src[j]):
                 j += 1
             word = src[i:j]
+            is_property = prev is not None and prev[0] == "punct" and prev[1] == "."
+            # Object key form (`let: ...`) is not a keyword usage.
+            k = j
+            while k < n and src[k] in " \t":
+                k += 1
+            is_object_key = k < n and src[k] == ":"
             if word in FORBIDDEN_KEYWORDS:
-                is_property = prev is not None and prev[0] == "punct" and prev[1] == "."
-                # Object key form (`let: ...`) is not a keyword usage.
-                k = j
-                while k < n and src[k] in " \t":
-                    k += 1
-                is_object_key = k < n and src[k] == ":"
                 if not is_property and not is_object_key:
                     report(i, "ES6+ keyword '%s' is not allowed in ES5" % word)
+            # NH-03: Catch undefined registry prefix typo `REG.` (must be `DOM_REG.` or `I18N_REG.`).
+            if word == "REG" and not is_property and not is_object_key and k < n and src[k] == ".":
+                report(i, "undefined registry symbol 'REG.' (use 'DOM_REG.' or 'I18N_REG.')")
             prev = ("keyword", word) if word in FORBIDDEN_KEYWORDS or word in REGEX_PRECEDING_KEYWORDS else ("ident", word)
             i = j
             continue

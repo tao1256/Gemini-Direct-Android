@@ -342,42 +342,179 @@
     }, 50));
   }
 
-  function mountMcpConnector() {
-    wakeFromIdle();
-    var editor = findComposerEditor();
-    if (!editor) return;
+  function stripDegradedMcpTail(editor, beforeText, insertedSuffix) {
+    if (!editor || !insertedSuffix) return;
+    try {
+      var curText = (editor.value !== undefined ? editor.value : (editor.innerText || editor.textContent)) || '';
+      var beforeLen = typeof beforeText === 'string' ? beforeText.length : 0;
+      if (curText.length <= beforeLen) return;
+      var tail = curText.slice(beforeLen);
+      var candidates = [insertedSuffix, insertedSuffix.replace(/^\s+/, ''), '@' + MCP_CONNECTOR_NAME, '@'];
+      var matchedSuffix = null;
+      for (var i = 0; i < candidates.length; i++) {
+        var c = candidates[i];
+        if (c && tail.length >= c.length && tail.slice(tail.length - c.length) === c) {
+          matchedSuffix = c;
+          break;
+        }
+      }
+      if (!matchedSuffix) return;
 
-    if (isMcpAlreadyMounted(editor)) {
-      unmountMcpConnector(editor);
+      if (editor.value !== undefined) {
+        editor.value = curText.slice(0, curText.length - matchedSuffix.length);
+        editor.dispatchEvent(new Event('input', { bubbles: true }));
+        return;
+      }
+      // Walk trailing text nodes in contenteditable and remove only matchedSuffix without clobbering prior draft.
+      var remaining = matchedSuffix.length;
+      var walker = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT, null, false);
+      var textNodes = [];
+      var node = walker.nextNode();
+      while (node) {
+        textNodes.push(node);
+        node = walker.nextNode();
+      }
+      for (var k = textNodes.length - 1; k >= 0 && remaining > 0; k--) {
+        var tn = textNodes[k];
+        var val = tn.nodeValue || '';
+        if (!val.length) continue;
+        if (val.length <= remaining) {
+          remaining -= val.length;
+          tn.nodeValue = '';
+        } else {
+          tn.nodeValue = val.slice(0, val.length - remaining);
+          remaining = 0;
+        }
+      }
+      editor.dispatchEvent(new Event('input', { bubbles: true }));
+    } catch (e) {}
+  }
+
+  function mountMcpConnector(onDone, isAbortedFn) {
+    wakeFromIdle();
+    var hasCallback = typeof onDone === 'function';
+    var finished = false;
+    function finish(ok) {
+      if (finished) return;
+      finished = true;
+      if (hasCallback) {
+        try { onDone(!!ok); } catch (e) {}
+      }
+    }
+    function aborted() {
+      return typeof isAbortedFn === 'function' && !!isAbortedFn();
+    }
+
+    var editor = findComposerEditor();
+    if (!editor) {
+      finish(false);
       return;
     }
 
-    try { editor.focus(); } catch (e) {}
-    var existing = (editor.value !== undefined ? editor.value : editor.textContent) || '';
-    var prefix = existing.length > 0 && !/\s$/.test(existing) ? ' ' : '';
+    if (isMcpAlreadyMounted(editor)) {
+      if (hasCallback) {
+        finish(true);
+      } else {
+        unmountMcpConnector(editor);
+      }
+      return;
+    }
 
-    // Step 1: Insert "@" alone first so Gemini 2026 reliably opens #at-mentions-v2-panel!
-    insertTextIntoEditor(editor, prefix + '@');
-    clearMcpPickTimers();
+    if (typeof hasBlockingDialog === 'function' && hasBlockingDialog()) {
+      finish(false);
+      return;
+    }
 
-    // Step 2: Once panel opens (or after 120ms), try matching directly OR type connector name to filter and select!
-    mcpPickTimers.push(setTimeout(function () {
-      if (trySelectOfficialMcpMention()) {
-        clearMcpPickTimers();
+    function startMountFlow() {
+      if (aborted()) {
+        finish(false);
         return;
       }
-      // Filter the open @-mentions panel by inserting the connector name
-      insertTextIntoEditor(editor, MCP_CONNECTOR_NAME);
-      syncMcpChip();
-      var delays = [90, 200, 360, 560];
-      for (var i = 0; i < delays.length; i++) {
-        mcpPickTimers.push(setTimeout(function () {
-          if (trySelectOfficialMcpMention()) {
-            clearMcpPickTimers();
-          }
-        }, delays[i]));
+      if (typeof hasBlockingDialog === 'function' && hasBlockingDialog()) {
+        finish(false);
+        return;
       }
-    }, 120));
+      var ed = findComposerEditor();
+      if (!ed) {
+        finish(false);
+        return;
+      }
+      try { ed.focus(); } catch (e) {}
+      var beforeText = (ed.value !== undefined ? ed.value : (ed.innerText || ed.textContent)) || '';
+      var prefix = beforeText.length > 0 && !/\s$/.test(beforeText) ? ' ' : '';
+
+      // Step 1: Insert "@" alone first so Gemini 2026 reliably opens #at-mentions-v2-panel!
+      insertTextIntoEditor(ed, prefix + '@');
+      clearMcpPickTimers();
+
+      // Step 2: Once panel opens (or after 120ms), try matching directly OR type connector name to filter and select!
+      mcpPickTimers.push(setTimeout(function () {
+        if (aborted()) {
+          clearMcpPickTimers();
+          finish(false);
+          return;
+        }
+        if (typeof hasBlockingDialog === 'function' && hasBlockingDialog()) {
+          clearMcpPickTimers();
+          stripDegradedMcpTail(ed, beforeText, prefix + '@');
+          finish(false);
+          return;
+        }
+        if (trySelectOfficialMcpMention()) {
+          clearMcpPickTimers();
+          syncMcpChip();
+          finish(true);
+          return;
+        }
+        // Filter the open @-mentions panel by inserting the connector name
+        insertTextIntoEditor(ed, MCP_CONNECTOR_NAME);
+        syncMcpChip();
+        var delays = [90, 200, 360, 560];
+        for (var i = 0; i < delays.length; i++) {
+          (function (idx) {
+            mcpPickTimers.push(setTimeout(function () {
+              if (finished || aborted()) {
+                clearMcpPickTimers();
+                finish(false);
+                return;
+              }
+              if (typeof hasBlockingDialog === 'function' && hasBlockingDialog()) {
+                clearMcpPickTimers();
+                stripDegradedMcpTail(ed, beforeText, prefix + '@' + MCP_CONNECTOR_NAME);
+                finish(false);
+                return;
+              }
+              if (trySelectOfficialMcpMention()) {
+                clearMcpPickTimers();
+                syncMcpChip();
+                finish(true);
+                return;
+              }
+              if (idx === delays.length - 1) {
+                clearMcpPickTimers();
+                var mountedNow = isMcpAlreadyMounted(ed);
+                if (!mountedNow) {
+                  // MF-08: Strip ONLY the newly appended tail without wiping pre-existing draft!
+                  stripDegradedMcpTail(ed, beforeText, prefix + '@' + MCP_CONNECTOR_NAME);
+                }
+                syncMcpChip();
+                finish(mountedNow);
+              }
+            }, delays[idx]));
+          })(i);
+        }
+      }, 120));
+    }
+
+    // MF-08: Clear any leftover open attach menu overlay before typing '@' so #at-mentions-v2-panel is not obstructed.
+    var openMenu = document.querySelector(DOM_REG.OVERLAY_PANE + ' [role="menu"], ' + DOM_REG.OVERLAY_PANE + ' [role="menuitem"]');
+    if (openMenu && typeof closeOpenAttachMenu === 'function') {
+      closeOpenAttachMenu();
+      clearMcpPickTimers();
+      mcpPickTimers.push(setTimeout(startMountFlow, 120));
+    } else {
+      startMountFlow();
+    }
   }
 
   function ensureMcpChip() {

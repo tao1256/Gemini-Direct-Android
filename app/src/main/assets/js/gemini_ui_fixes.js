@@ -103,7 +103,14 @@
     DIALOG_EXCLUDE: '[role="dialog"], [role="alertdialog"], mat-dialog-container, mcp-permission',
     DIALOG_EXCLUDE_MCP: '[role="dialog"], [role="alertdialog"], mat-dialog-container, mcp-permission, [data-test-id*="mcp"]',
     FILE_INPUT_EXCLUDE: 'header, nav, #gb, [role="dialog"], [role="alertdialog"], mat-dialog-container',
-    MENU_ITEM: '[role="menuitem"], .cdk-overlay-pane button, [role="menu"] button'
+    MENU_ITEM: '[role="menuitem"], .cdk-overlay-pane button, [role="menu"] button',
+    // 7. Local file upload menu trigger test-ids
+    UPLOAD_FILE_MENU_TEST_IDS: [
+      'local-images-files-uploader-button',
+      'upload-file-button',
+      'upload-files-button',
+      'file-upload-button'
+    ]
   };
 
   var I18N_REG = {
@@ -118,12 +125,102 @@
     KNOWN_THINKING_NAME: /^(最小|极低|低|中|高|极高|Minimal|Low|Medium|High|Max)$/i,
     SEND_HINT: /(发送|提交|Send|Submit)/i,
     NON_COMPOSER_ACTION: /(允许|拒绝|Allow|Deny|发送|Send|停止|Stop)/i,
-    MCP_MENTION_EXCLUDE: /(允许|拒绝|始终|Allow|Deny|Always|Send|发送)/i
+    MCP_MENTION_EXCLUDE: /(允许|拒绝|始终|Allow|Deny|Always|Send|发送)/i,
+    UPLOAD_FILE_MENU_EXACT_LABELS: [
+      '文件', '上传文件', '从设备上传', '从电脑上传', '本地文件',
+      '檔案', '上傳檔案', '從裝置上傳', '從電腦上傳', '本機檔案',
+      'files', 'file', 'upload files', 'upload file', 'upload from device', 'upload from computer'
+    ],
+    UPLOAD_FILE_MENU_EXCLUDE_KEYWORDS: [
+      '相机', '拍照', '相册', '图片库', 'google 相册', '云端硬盘', '云盘', '导入代码', '代码库', '连接器', '生成图片', 'notebook',
+      '相機', '相簿', 'google 相簿', '雲端硬碟', '匯入程式碼', '程式碼庫', '連接器',
+      'camera', 'gallery', 'photos', 'google photos', 'drive', 'google drive', 'github', 'import code', 'repository', 'mcp', 'connector',
+      '允许', '拒绝', 'allow', 'deny'
+    ]
   };
 
   // Unique history-node predicate (replaces four duplicated copies).
   function isInsideHistory(el) {
     return !!(el && el.closest && el.closest(DOM_REG.HISTORY_EXCLUDE));
+  }
+
+  function isVisibleElement(el) {
+    if (!el || !el.getBoundingClientRect) return false;
+    try {
+      var st = window.getComputedStyle(el);
+      if (!st || st.display === 'none' || st.visibility === 'hidden' || st.opacity === '0') return false;
+      var r = el.getBoundingClientRect();
+      return r.width > 1 && r.height > 1;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function isInsideBlockingDialog(el) {
+    if (!el || !el.closest) return false;
+    return !!(el.closest(DOM_REG.BLOCKING_DIALOG) || el.closest(DOM_REG.DIALOG_EXCLUDE_MCP));
+  }
+
+  // Strip <mat-icon> ligatures (e.g. "attach_file 文件" -> "文件") in pure ES5.
+  function getSanitizedControlText(el) {
+    if (!el) return '';
+    try {
+      var clone = el.cloneNode(true);
+      var icons = clone.querySelectorAll('mat-icon, .mat-icon, .material-icons, .material-symbols-outlined, .google-symbols, svg, [aria-hidden="true"]');
+      for (var i = 0; i < icons.length; i++) {
+        if (icons[i] && icons[i].parentNode) {
+          icons[i].parentNode.removeChild(icons[i]);
+        }
+      }
+      var raw = (clone.textContent || clone.innerText || '');
+      return raw.replace(/\s+/g, ' ').replace(/^\s+|\s+$/g, '');
+    } catch (e) {
+      return (el.textContent || '').replace(/\s+/g, ' ').replace(/^\s+|\s+$/g, '');
+    }
+  }
+
+  function isExcludedUploadMenuLabel(normalizedLower) {
+    if (!normalizedLower) return true;
+    var list = I18N_REG.UPLOAD_FILE_MENU_EXCLUDE_KEYWORDS;
+    for (var i = 0; i < list.length; i++) {
+      if (normalizedLower.indexOf(list[i]) !== -1) return true;
+    }
+    if (typeof MCP_CONNECTOR_NAME === 'string' && MCP_CONNECTOR_NAME) {
+      var mcpLower = MCP_CONNECTOR_NAME.replace(/^\s+|\s+$/g, '').toLowerCase();
+      if (mcpLower && normalizedLower.indexOf(mcpLower) !== -1) return true;
+    }
+    return false;
+  }
+
+  function isLocalFileUploadMenuItem(el) {
+    if (!el || !isVisibleElement(el)) return false;
+    if (el.id === MCP_CHIP_ID) return false;
+    if (isInsideHistory(el) || isInsideBlockingDialog(el)) return false;
+    var inMenuContainer = !!(el.closest && (el.closest(DOM_REG.OVERLAY_PANE) || el.closest('[role="menu"]'))) ||
+      el.getAttribute('role') === 'menuitem';
+    if (!inMenuContainer) return false;
+
+    var testId = (el.getAttribute('data-test-id') || '').toLowerCase();
+    var aria = (el.getAttribute('aria-label') || '').replace(/\s+/g, ' ').replace(/^\s+|\s+$/g, '').toLowerCase();
+    var cleanText = getSanitizedControlText(el).toLowerCase();
+
+    if (cleanText.length > 90) return false;
+    if (isExcludedUploadMenuLabel(cleanText) || (aria && isExcludedUploadMenuLabel(aria))) {
+      return false;
+    }
+    for (var i = 0; i < DOM_REG.UPLOAD_FILE_MENU_TEST_IDS.length; i++) {
+      if (testId === DOM_REG.UPLOAD_FILE_MENU_TEST_IDS[i]) return true;
+    }
+    for (var j = 0; j < I18N_REG.UPLOAD_FILE_MENU_EXACT_LABELS.length; j++) {
+      var lbl = I18N_REG.UPLOAD_FILE_MENU_EXACT_LABELS[j];
+      if (cleanText === lbl || aria === lbl) return true;
+    }
+    if (cleanText.indexOf('上传文件') === 0 || cleanText.indexOf('上傳檔案') === 0 || cleanText.indexOf('upload file') === 0 ||
+        aria.indexOf('上传文件') === 0 || aria.indexOf('上傳檔案') === 0 || aria.indexOf('upload file') === 0 ||
+        aria.indexOf('files.') === 0 || aria.indexOf('files,') === 0 || aria.indexOf('files ') === 0) {
+      return true;
+    }
+    return false;
   }
 
   // ── Minimal route-level self-healing circuit breaker (MF-08 + SF-07) ──
@@ -319,8 +416,79 @@
     syncMcpChip();
   };
 // === MODULE: 02_upload_and_preupload.js ===
+  // Module-top shared helpers (MF-06: hoisted from implPrefillPrompt while keeping 5 attachment helpers' thresholds separate)
+  function getComposerDockScope() {
+    var area = document.querySelector(DOM_REG.COMPOSER_SCOPE);
+    if (area && area.isConnected) return area;
+    if (markedDock && markedDock.isConnected) return markedDock;
+    if (markedComposer && markedComposer.isConnected) return markedComposer.parentElement || markedComposer;
+    return document;
+  }
+
+  function countAttachmentMarkers() {
+    var scope = getComposerDockScope();
+    var seen = [];
+    function addUnique(nodes) {
+      for (var i = 0; i < nodes.length; i++) {
+        var n = nodes[i];
+        if (!n || isInsideHistory(n) || seen.indexOf(n) !== -1) continue;
+        var r = n.getBoundingClientRect();
+        if (r.width < 8 || r.height < 8) continue;
+        seen.push(n);
+      }
+    }
+    var scopedSel = DOM_REG.ATTACHMENT_PREVIEW_BASE + ', ' +
+      DOM_REG.ATTACHMENT_REMOVE_BTN + ', ' +
+      DOM_REG.ATTACHMENT_CANCEL_EXTRA + ', ' +
+      DOM_REG.ATTACHMENT_CONTAINER_EXTRA + ', ' +
+      'img[src*="googleusercontent"]';
+    addUnique(scope.querySelectorAll(scopedSel));
+    if (scope !== document) {
+      // Also catch file-preview trays & blob thumbnails rendered as a sibling directly above input-area
+      var globalChips = document.querySelectorAll(DOM_REG.ATTACHMENT_PREVIEW_BASE);
+      addUnique(globalChips);
+    }
+    return seen.length;
+  }
+
+  function isUploadInProgress() {
+    var sel = DOM_REG.PROGRESS_SPINNER;
+    var bars = document.querySelectorAll(sel);
+    for (var i = 0; i < bars.length; i++) {
+      var b = bars[i];
+      if (!b || isInsideHistory(b)) continue;
+      var r = b.getBoundingClientRect();
+      if (r.width > 4 && r.height > 4) return true;
+    }
+    return false;
+  }
+
+  function closeOpenAttachMenu() {
+    if (typeof hasBlockingDialog === 'function' && hasBlockingDialog()) return;
+    var menuSel = DOM_REG.OVERLAY_PANE + ' [role="menu"], ' + DOM_REG.OVERLAY_PANE + ' [role="menuitem"], [role="menu"] [role="menuitem"]';
+    var panes = document.querySelectorAll(menuSel);
+    if (!panes || !panes.length) return;
+    try {
+      var target = document.activeElement || document.body;
+      target.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', keyCode: 27, which: 27, bubbles: true, cancelable: true }));
+    } catch (e) {}
+    setTimeout(function () {
+      // MF-07: Re-verify hasBlockingDialog() inside 80ms delayed callback before touching backdrop!
+      if (typeof hasBlockingDialog === 'function' && hasBlockingDialog()) return;
+      if (document.querySelector(DOM_REG.BLOCKING_DIALOG)) return;
+      var stillOpen = document.querySelectorAll(menuSel);
+      if (!stillOpen || !stillOpen.length) return;
+      var bd = document.querySelector('.cdk-overlay-backdrop.cdk-overlay-backdrop-showing, [data-base-ui-backdrop]');
+      if (bd && !bd.closest(DOM_REG.BLOCKING_DIALOG)) {
+        try { bd.click(); } catch (e2) {}
+      }
+    }, 80);
+  }
+  window.__geminiCloseOpenAttachMenu = closeOpenAttachMenu;
+  window.__geminiCloseAttachMenu = closeOpenAttachMenu;
+
   /** Prefills a prompt (and optional staged file attachments) from Quick-Ask overlay; auto-sends ONLY when user explicitly submitted non-empty text AND attachment (if any) confirmed present. */
-  function implPrefillPrompt(text, mountMcp, autoFocus, autoSend, hasAttach, hasInjectedFiles, preuploadedCount, targetModel, targetThinking, targetMode) {
+  function implPrefillPrompt(text, mountMcp, autoFocus, autoSend, hasAttach, hasInjectedFiles, preuploadedCount, targetModel, targetThinking, targetMode, expectedNewAttachCount) {
     wakeFromIdle();
     var myRunToken = ++prefillRunToken;
     var startPath = location.pathname || '';
@@ -334,56 +502,13 @@
     var wantsAttach = !!hasAttach;
     var useInjected = !!hasInjectedFiles;
     var preuploaded = typeof preuploadedCount === 'number' && preuploadedCount > 0 ? preuploadedCount : 0;
+    var newAttachCount = (typeof expectedNewAttachCount === 'number' && expectedNewAttachCount > 0)
+      ? expectedNewAttachCount
+      : (wantsAttach ? 1 : 0);
     var wantModel = typeof targetModel === 'string' ? targetModel.trim() : '';
     var wantThinking = typeof targetThinking === 'string' ? targetThinking.trim() : '';
     var wantMode = (targetMode === 'chat' || targetMode === 'task') ? targetMode : '';
     if (!promptText && !wantsMcp && !wantsFocus && !wantsAttach && preuploaded <= 0) return;
-
-    function getComposerDockScope() {
-      var area = document.querySelector(DOM_REG.COMPOSER_SCOPE);
-      if (area && area.isConnected) return area;
-      if (markedDock && markedDock.isConnected) return markedDock;
-      if (markedComposer && markedComposer.isConnected) return markedComposer.parentElement || markedComposer;
-      return document;
-    }
-
-    function countAttachmentMarkers() {
-      var scope = getComposerDockScope();
-      var seen = [];
-      function addUnique(nodes) {
-        for (var i = 0; i < nodes.length; i++) {
-          var n = nodes[i];
-          if (!n || isInsideHistory(n) || seen.indexOf(n) !== -1) continue;
-          var r = n.getBoundingClientRect();
-          if (r.width < 8 || r.height < 8) continue;
-          seen.push(n);
-        }
-      }
-      var scopedSel = DOM_REG.ATTACHMENT_PREVIEW_BASE + ', ' +
-        DOM_REG.ATTACHMENT_REMOVE_BTN + ', ' +
-        DOM_REG.ATTACHMENT_CANCEL_EXTRA + ', ' +
-        DOM_REG.ATTACHMENT_CONTAINER_EXTRA + ', ' +
-        'img[src*="googleusercontent"]';
-      addUnique(scope.querySelectorAll(scopedSel));
-      if (scope !== document) {
-        // Also catch file-preview trays & blob thumbnails rendered as a sibling directly above input-area
-        var globalChips = document.querySelectorAll(DOM_REG.ATTACHMENT_PREVIEW_BASE);
-        addUnique(globalChips);
-      }
-      return seen.length;
-    }
-
-    function isUploadInProgress() {
-      var sel = DOM_REG.PROGRESS_SPINNER;
-      var bars = document.querySelectorAll(sel);
-      for (var i = 0; i < bars.length; i++) {
-        var b = bars[i];
-        if (!b || isInsideHistory(b)) continue;
-        var r = b.getBoundingClientRect();
-        if (r.width > 4 && r.height > 4) return true;
-      }
-      return false;
-    }
 
     function findComposerSendButton() {
       var scope = (markedComposer && markedComposer.isConnected) ? markedComposer : document;
@@ -408,7 +533,7 @@
       return fallbackRight;
     }
 
-    function scheduleAutoSend(editor, requireAttachmentReady, baselineMarkers) {
+    function scheduleAutoSend(editor, requireAttachmentReady, baselineMarkers, expectedTotalMarkers) {
       if (!wantsSend) return;
       var startedAt = Date.now();
       var APPEAR_TIMEOUT_MS = 20000;        // Max wait for attachment chip/spinner to appear at all
@@ -416,6 +541,9 @@
       var TEXT_ONLY_TIMEOUT_MS = 3000;
       var stepMs = requireAttachmentReady ? 350 : 130;
       var initMs = requireAttachmentReady ? 650 : 180;
+      var targetCount = wantsAttach
+        ? Math.max(baselineMarkers + newAttachCount, expectedTotalMarkers || 0)
+        : ((typeof expectedTotalMarkers === 'number' && expectedTotalMarkers > 0) ? expectedTotalMarkers : 1);
       var sawAttachment = false;
       var missingAfterSeenAt = 0;
       var sendClicked = false;
@@ -426,9 +554,15 @@
         var elapsed = Date.now() - startedAt;
 
         if (requireAttachmentReady) {
-          var attached = countAttachmentMarkers() > baselineMarkers;
+          var curCount = countAttachmentMarkers();
+          var attached = curCount >= targetCount;
           var uploading = isUploadInProgress();
-          if (attached || uploading) {
+          // MF-02: When waiting for newly attached files (wantsAttach), sawAny MUST only trigger
+          // on curCount > baselineMarkers or an active upload spinner (never shorted by pre-existing baseline markers).
+          var sawAny = wantsAttach
+            ? (curCount > baselineMarkers || uploading)
+            : (curCount > baselineMarkers || (preuploaded > 0 && curCount > 0) || uploading);
+          if (sawAny || (!wantsAttach && attached)) {
             sawAttachment = true;
             missingAfterSeenAt = 0;
           } else if (sawAttachment) {
@@ -443,7 +577,7 @@
             return;
           }
 
-          // Still uploading (spinner active) -> keep waiting gently up to 10 minutes
+          // Still uploading (spinner active) or not all expected attachments ready -> wait up to 10 minutes
           if (uploading || !attached) {
             if (elapsed < UPLOAD_TIMEOUT_MS) setTimeout(trySend, stepMs);
             return;
@@ -493,41 +627,80 @@
     }
 
     function tryMenuFallbackUpload(doneCb) {
+      if (typeof hasBlockingDialog === 'function' && hasBlockingDialog()) {
+        doneCb(false);
+        return;
+      }
       window.__geminiTriggerComposerAction('attach');
       var pickTries = 0;
       function clickUploadFilesItem() {
         if (isAborted()) return;
+        if (typeof hasBlockingDialog === 'function' && hasBlockingDialog()) {
+          doneCb(false);
+          return;
+        }
         pickTries++;
-        var items = document.querySelectorAll('[role="menuitem"], .cdk-overlay-pane button, [role="menu"] button');
-        var filesTarget = null;
-        var galleryTarget = null;
+        var items = document.querySelectorAll(DOM_REG.MENU_ITEM);
+        var chosen = null;
         for (var i = 0; i < items.length; i++) {
           var el = items[i];
-          if (!el || el.id === MCP_CHIP_ID) continue;
-          if (el.closest(DOM_REG.DIALOG_EXCLUDE)) continue;
-          var r = el.getBoundingClientRect();
-          if (r.width < 40 || r.height < 18) continue;
-          var t = (el.textContent || '').replace(/\s+/g, ' ').trim();
-          if (!t || t.length > 90) continue;
-          if (/(允许|拒绝|Allow|Deny|云端硬盘|Drive|Google 相册|Google Photos|生成图片|相机|Camera|Notebook)/i.test(t)) continue;
-          if (/^(Files\b|文件\b|上传文件|Upload files|Upload)/i.test(t)) {
-            filesTarget = el;
+          if (isLocalFileUploadMenuItem(el)) {
+            chosen = el;
             break;
           }
-          if (!galleryTarget && /^(相册|上传图片|上传照片|Gallery|Photos)/i.test(t)) {
-            galleryTarget = el;
-          }
         }
-        var chosen = filesTarget || galleryTarget;
         if (chosen) {
-          try { chosen.click(); } catch (e) {}
-          setTimeout(doneCb, 700);
+          var tapAttempts = 0;
+          function fireNativeOrClick() {
+            if (isAborted()) return;
+            if (typeof hasBlockingDialog === 'function' && hasBlockingDialog()) {
+              doneCb(false);
+              return;
+            }
+            var cur = findVisibleUploadFilesMenuItem();
+            if (!cur) {
+              // Menu already closed (upload triggered)
+              setTimeout(function () { doneCb(true); }, 450);
+              return;
+            }
+            tapAttempts++;
+            var tappedNatively = false;
+            try {
+              if (window.AndroidBridge && typeof window.AndroidBridge.onRequestNativeTapAt === 'function') {
+                var rect = cur.getBoundingClientRect();
+                if (rect && rect.width > 1 && rect.height > 1) {
+                  var cx = rect.left + rect.width / 2;
+                  var cy = rect.top + rect.height / 2;
+                  if (isFinite(cx) && isFinite(cy) && cx > 0 && cy > 0) {
+                    window.AndroidBridge.onRequestNativeTapAt(cx, cy);
+                    tappedNatively = true;
+                  }
+                }
+              }
+            } catch (e) {}
+            if (!tappedNatively) {
+              try { cur.click(); } catch (e) {}
+            }
+            setTimeout(function () {
+              if (isAborted()) return;
+              // If menu is still open after first tap (e.g. IME animation shifted rect), re-measure & retry once
+              if (tapAttempts < 2 && findVisibleUploadFilesMenuItem()) {
+                fireNativeOrClick();
+              } else {
+                setTimeout(function () { doneCb(true); }, 450);
+              }
+            }, 320);
+          }
+          // Wait 180ms so Base UI popover open/translate animation fully settles before measuring rect
+          setTimeout(fireNativeOrClick, 180);
           return;
         }
         if (pickTries < 12) {
           setTimeout(clickUploadFilesItem, 120);
         } else {
-          doneCb();
+          // Auto-dismiss leftover '+' menu so it never obstructs MCP '@' panel or pollutes draft!
+          closeOpenAttachMenu();
+          setTimeout(function () { doneCb(false); }, 120);
         }
       }
       setTimeout(clickUploadFilesItem, 220);
@@ -632,7 +805,7 @@
 
           waitForAttachment(dropAccepted ? 2600 : 1800, function () {
             notifyInjectedConsumed('drop');
-            doneCb();
+            doneCb(true);
           }, function () {
             // Path 3: Paste fallback
             try {
@@ -647,7 +820,7 @@
 
             waitForAttachment(1800, function () {
               notifyInjectedConsumed('paste');
-              doneCb();
+              doneCb(true);
             }, function () {
               // Path 4: Final fallback via "+" menu -> Files -> FileChooser handoff
               tryMenuFallbackUpload(doneCb);
@@ -675,7 +848,7 @@
 
           waitForAttachment(inputConsumed ? 3500 : 1800, function () {
             notifyInjectedConsumed('input');
-            doneCb();
+            doneCb(true);
           }, function () {
             dispatchDropAndFallback();
           });
@@ -689,37 +862,51 @@
       tryMenuFallbackUpload(doneCb);
     }
 
-    function runTextAndSend(requireAttachmentReady, baselineMarkers) {
+    function runTextAndSend(requireAttachmentReady, baselineMarkers, expectedTotalMarkers) {
       if (isAborted()) return;
       var editor = findComposerEditor();
       if (!editor) return;
 
       if (wantsMcp && !isMcpAlreadyMounted(editor)) {
-        mountMcpConnector();
-        if (!promptText) return;
-        var waitTicks = 0;
-        function waitForMountAndInsert() {
+        // MF-08: Strictly serialize after mountMcpConnector(onDone, isAborted) to eliminate concurrent write races.
+        mountMcpConnector(function (mounted) {
           if (isAborted()) return;
-          waitTicks++;
-          var ed = findComposerEditor();
-          if (ed && (isMcpAlreadyMounted(ed) || waitTicks >= 12)) {
-            var delayMs = waitTicks < 12 ? 220 : 0;
-            setTimeout(function () {
-              if (isAborted()) return;
-              var ed2 = findComposerEditor();
-              if (!ed2) return;
-              try { ed2.focus(); } catch (e) {}
-              var cur = (ed2.value !== undefined ? ed2.value : ed2.textContent) || '';
-              var sep = cur.length > 0 && !/[\s\u00A0]$/.test(cur) ? ' ' : '';
-              insertTextIntoEditor(ed2, sep + promptText);
-              syncMcpChip();
-              scheduleAutoSend(ed2, requireAttachmentReady, baselineMarkers);
-            }, delayMs);
+          var ed2 = findComposerEditor();
+          if (!ed2) return;
+          if (!mounted) {
+            try {
+              if (window.AndroidBridge && typeof window.AndroidBridge.onMcpMountDegraded === 'function') {
+                window.AndroidBridge.onMcpMountDegraded();
+              }
+            } catch (e) {}
+            // Abort auto-send so we never fire a broken prompt without MCP; keep promptText ready if empty draft.
+            if (promptText) {
+              try { ed2.focus(); } catch (e2) {}
+              var curFail = (ed2.value !== undefined ? ed2.value : ed2.textContent) || '';
+              if (curFail.indexOf(promptText) === -1) {
+                var sepFail = curFail.length > 0 && !/[\s\u00A0]$/.test(curFail) ? ' ' : '';
+                insertTextIntoEditor(ed2, sepFail + promptText);
+              }
+            }
+            syncMcpChip();
             return;
           }
-          setTimeout(waitForMountAndInsert, 110);
-        }
-        setTimeout(waitForMountAndInsert, 300);
+          if (!promptText) {
+            syncMcpChip();
+            return;
+          }
+          setTimeout(function () {
+            if (isAborted()) return;
+            var ed3 = findComposerEditor();
+            if (!ed3) return;
+            try { ed3.focus(); } catch (e3) {}
+            var cur = (ed3.value !== undefined ? ed3.value : ed3.textContent) || '';
+            var sep = cur.length > 0 && !/[\s\u00A0]$/.test(cur) ? ' ' : '';
+            insertTextIntoEditor(ed3, sep + promptText);
+            syncMcpChip();
+            scheduleAutoSend(ed3, requireAttachmentReady, baselineMarkers, expectedTotalMarkers);
+          }, 180);
+        }, isAborted);
         return;
       }
 
@@ -738,7 +925,7 @@
       composerFocused = !wantsSend;
       syncAmbientClasses();
       syncMcpChip();
-      scheduleAutoSend(editor, requireAttachmentReady, baselineMarkers);
+      scheduleAutoSend(editor, requireAttachmentReady, baselineMarkers, expectedTotalMarkers);
     }
 
     var attempts = 0;
@@ -750,17 +937,26 @@
         if (attempts < 28) setTimeout(tryFill, 180);
         return;
       }
+      var expectedTotal = preuploaded + newAttachCount;
       if (wantsAttach) {
         var baseline = countAttachmentMarkers();
-        triggerStagedUpload(editor, baseline, function () {
-          runTextAndSend(true, baseline);
+        triggerStagedUpload(editor, baseline, function (uploadTriggeredOk) {
+          if (!uploadTriggeredOk) {
+            try {
+              if (window.AndroidBridge && typeof window.AndroidBridge.onOverlayUploadFailed === 'function') {
+                window.AndroidBridge.onOverlayUploadFailed('menu_fallback_not_found');
+              }
+            } catch (e) {}
+            return;
+          }
+          runTextAndSend(true, baseline, expectedTotal);
         });
       } else if (preuploaded > 0) {
         // Attachments were ALREADY pre-uploaded silently while the user typed in the widget!
         // Skip upload injection and go straight to text fill + auto-send (still waits for upload completion if mid-flight).
-        runTextAndSend(true, 0);
+        runTextAndSend(true, 0, expectedTotal);
       } else {
-        runTextAndSend(false, 0);
+        runTextAndSend(false, 0, 0);
       }
     }
 
@@ -1080,6 +1276,125 @@
     }
   }
   window.__geminiRemovePreuploadedFile = guardedRemovePreuploadedFile;
+
+  /**
+   * Track A offscreen streaming chooser helper (pure ES5):
+   * Finds a visible "Upload files" menu item (opening the composer "+" menu if needed)
+   * and returns its viewport center coordinates `"x,y"` for native synthetic MotionEvent,
+   * or `"fallback"` so Kotlin deterministically routes to Track B instant handoff.
+   */
+  function findVisibleUploadFilesMenuItem() {
+    var items = document.querySelectorAll(DOM_REG.MENU_ITEM);
+    for (var i = 0; i < items.length; i++) {
+      var el = items[i];
+      if (!el || el.disabled || el.getAttribute('aria-disabled') === 'true') continue;
+      var r = el.getBoundingClientRect();
+      if (r.width < 12 || r.height < 12) continue;
+      if (typeof isLocalFileUploadMenuItem === 'function' && isLocalFileUploadMenuItem(el)) {
+        return el;
+      }
+    }
+    return null;
+  }
+
+  function queryVisibleUploadFilesCoords() {
+    if (typeof hasBlockingDialog === 'function' && hasBlockingDialog()) return 'fallback';
+    var item = findVisibleUploadFilesMenuItem();
+    if (!item) return 'fallback';
+    var rect = item.getBoundingClientRect();
+    if (!rect || rect.width < 8 || rect.height < 8) return 'fallback';
+    var cx = Math.round(rect.left + rect.width / 2);
+    var cy = Math.round(rect.top + rect.height / 2);
+    return cx + ',' + cy;
+  }
+
+  function implPrepareChooserTrigger(uploadKey) {
+    if (typeof hasBlockingDialog === 'function' && hasBlockingDialog()) return 'fallback';
+    var already = queryVisibleUploadFilesCoords();
+    if (already !== 'fallback') return already;
+    // SF-01: Click "+" to open Angular Material CDK Overlay menu, then return 'opening'
+    // so Kotlin waits ~240ms before polling __geminiQueryChooserTriggerCoords() (avoids sync DOM race).
+    var scope = getComposerDockScope();
+    var btns = scope.querySelectorAll('button, [role="button"]');
+    var plusBtn = null;
+    for (var i = 0; i < btns.length; i++) {
+      var b = btns[i];
+      if (!b || b.id === MCP_CHIP_ID || b.disabled || b.getAttribute('aria-disabled') === 'true') continue;
+      if (b.closest(DOM_REG.DIALOG_EXCLUDE_MCP)) continue;
+      var br = b.getBoundingClientRect();
+      if (br.width < 22 || br.height < 22 || br.width > 80) continue;
+      var lbl = ((b.getAttribute('aria-label') || '') + ' ' + (b.getAttribute('mattooltip') || '') + ' ' + (b.getAttribute('data-test-id') || '') + ' ' + (b.textContent || '')).trim();
+      if (I18N_REG.NON_COMPOSER_ACTION.test(lbl)) continue;
+      if (I18N_REG.ACTION_ATTACH.test(lbl)) { plusBtn = b; break; }
+    }
+    if (!plusBtn) return 'fallback';
+    try { plusBtn.click(); } catch (e) { return 'fallback'; }
+    var immediate = queryVisibleUploadFilesCoords();
+    return immediate !== 'fallback' ? immediate : 'opening';
+  }
+  window.__geminiPrepareChooserTrigger = function (uploadKey) {
+    try { return implPrepareChooserTrigger(uploadKey); } catch (e) { return 'fallback'; }
+  };
+  window.__geminiQueryChooserTriggerCoords = function () {
+    try { return queryVisibleUploadFilesCoords(); } catch (e) { return 'fallback'; }
+  };
+
+  /**
+   * Watches an offscreen Track A streaming file upload (up to 10 min) and reports completion
+   * via `window.AndroidBridge.onPreuploadStreamDone(uploadKey, ok, detail)`.
+   */
+  function implWatchStreamPreupload(uploadKey, fileName) {
+    function report(ok, detail) {
+      try {
+        if (window.AndroidBridge && typeof window.AndroidBridge.onPreuploadStreamDone === 'function') {
+          window.AndroidBridge.onPreuploadStreamDone(uploadKey, !!ok, String(detail || ''));
+        }
+      } catch (e) {}
+    }
+    var baseline = countAttachmentMarkers();
+    var startedAt = Date.now();
+    var APPEAR_TIMEOUT_MS = 20000;
+    var MAX_WATCH_MS = 10 * 60000;
+    var sawAppearance = false;
+    var settledTicks = 0;
+
+    function poll() {
+      var elapsed = Date.now() - startedAt;
+      var markers = countAttachmentMarkers();
+      var spinning = isUploadInProgress();
+      if (markers > baseline || spinning) {
+        sawAppearance = true;
+      }
+      if (sawAppearance && !spinning && markers > baseline) {
+        settledTicks++;
+        if (settledTicks >= 3) {
+          report(true, 'attached');
+          return;
+        }
+      } else {
+        settledTicks = 0;
+      }
+      if (!sawAppearance && elapsed >= APPEAR_TIMEOUT_MS) {
+        report(false, 'appear_timeout');
+        return;
+      }
+      if (elapsed >= MAX_WATCH_MS) {
+        report(false, 'stream_timeout');
+        return;
+      }
+      setTimeout(poll, 250);
+    }
+    setTimeout(poll, 250);
+  }
+  window.__geminiWatchStreamPreupload = function (uploadKey, fileName) {
+    try { implWatchStreamPreupload(uploadKey, fileName); } catch (e) {
+      try {
+        if (window.AndroidBridge && typeof window.AndroidBridge.onPreuploadStreamDone === 'function') {
+          window.AndroidBridge.onPreuploadStreamDone(uploadKey, false, 'js_error');
+        }
+      } catch (e2) {}
+    }
+  };
 
   /** Triggers Gemini's official composer "+" (attach) or "🎤" (voice) button from the Home-Screen Widget. */
   function implTriggerComposerAction(action) {
@@ -2790,42 +3105,179 @@
     }, 50));
   }
 
-  function mountMcpConnector() {
-    wakeFromIdle();
-    var editor = findComposerEditor();
-    if (!editor) return;
+  function stripDegradedMcpTail(editor, beforeText, insertedSuffix) {
+    if (!editor || !insertedSuffix) return;
+    try {
+      var curText = (editor.value !== undefined ? editor.value : (editor.innerText || editor.textContent)) || '';
+      var beforeLen = typeof beforeText === 'string' ? beforeText.length : 0;
+      if (curText.length <= beforeLen) return;
+      var tail = curText.slice(beforeLen);
+      var candidates = [insertedSuffix, insertedSuffix.replace(/^\s+/, ''), '@' + MCP_CONNECTOR_NAME, '@'];
+      var matchedSuffix = null;
+      for (var i = 0; i < candidates.length; i++) {
+        var c = candidates[i];
+        if (c && tail.length >= c.length && tail.slice(tail.length - c.length) === c) {
+          matchedSuffix = c;
+          break;
+        }
+      }
+      if (!matchedSuffix) return;
 
-    if (isMcpAlreadyMounted(editor)) {
-      unmountMcpConnector(editor);
+      if (editor.value !== undefined) {
+        editor.value = curText.slice(0, curText.length - matchedSuffix.length);
+        editor.dispatchEvent(new Event('input', { bubbles: true }));
+        return;
+      }
+      // Walk trailing text nodes in contenteditable and remove only matchedSuffix without clobbering prior draft.
+      var remaining = matchedSuffix.length;
+      var walker = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT, null, false);
+      var textNodes = [];
+      var node = walker.nextNode();
+      while (node) {
+        textNodes.push(node);
+        node = walker.nextNode();
+      }
+      for (var k = textNodes.length - 1; k >= 0 && remaining > 0; k--) {
+        var tn = textNodes[k];
+        var val = tn.nodeValue || '';
+        if (!val.length) continue;
+        if (val.length <= remaining) {
+          remaining -= val.length;
+          tn.nodeValue = '';
+        } else {
+          tn.nodeValue = val.slice(0, val.length - remaining);
+          remaining = 0;
+        }
+      }
+      editor.dispatchEvent(new Event('input', { bubbles: true }));
+    } catch (e) {}
+  }
+
+  function mountMcpConnector(onDone, isAbortedFn) {
+    wakeFromIdle();
+    var hasCallback = typeof onDone === 'function';
+    var finished = false;
+    function finish(ok) {
+      if (finished) return;
+      finished = true;
+      if (hasCallback) {
+        try { onDone(!!ok); } catch (e) {}
+      }
+    }
+    function aborted() {
+      return typeof isAbortedFn === 'function' && !!isAbortedFn();
+    }
+
+    var editor = findComposerEditor();
+    if (!editor) {
+      finish(false);
       return;
     }
 
-    try { editor.focus(); } catch (e) {}
-    var existing = (editor.value !== undefined ? editor.value : editor.textContent) || '';
-    var prefix = existing.length > 0 && !/\s$/.test(existing) ? ' ' : '';
+    if (isMcpAlreadyMounted(editor)) {
+      if (hasCallback) {
+        finish(true);
+      } else {
+        unmountMcpConnector(editor);
+      }
+      return;
+    }
 
-    // Step 1: Insert "@" alone first so Gemini 2026 reliably opens #at-mentions-v2-panel!
-    insertTextIntoEditor(editor, prefix + '@');
-    clearMcpPickTimers();
+    if (typeof hasBlockingDialog === 'function' && hasBlockingDialog()) {
+      finish(false);
+      return;
+    }
 
-    // Step 2: Once panel opens (or after 120ms), try matching directly OR type connector name to filter and select!
-    mcpPickTimers.push(setTimeout(function () {
-      if (trySelectOfficialMcpMention()) {
-        clearMcpPickTimers();
+    function startMountFlow() {
+      if (aborted()) {
+        finish(false);
         return;
       }
-      // Filter the open @-mentions panel by inserting the connector name
-      insertTextIntoEditor(editor, MCP_CONNECTOR_NAME);
-      syncMcpChip();
-      var delays = [90, 200, 360, 560];
-      for (var i = 0; i < delays.length; i++) {
-        mcpPickTimers.push(setTimeout(function () {
-          if (trySelectOfficialMcpMention()) {
-            clearMcpPickTimers();
-          }
-        }, delays[i]));
+      if (typeof hasBlockingDialog === 'function' && hasBlockingDialog()) {
+        finish(false);
+        return;
       }
-    }, 120));
+      var ed = findComposerEditor();
+      if (!ed) {
+        finish(false);
+        return;
+      }
+      try { ed.focus(); } catch (e) {}
+      var beforeText = (ed.value !== undefined ? ed.value : (ed.innerText || ed.textContent)) || '';
+      var prefix = beforeText.length > 0 && !/\s$/.test(beforeText) ? ' ' : '';
+
+      // Step 1: Insert "@" alone first so Gemini 2026 reliably opens #at-mentions-v2-panel!
+      insertTextIntoEditor(ed, prefix + '@');
+      clearMcpPickTimers();
+
+      // Step 2: Once panel opens (or after 120ms), try matching directly OR type connector name to filter and select!
+      mcpPickTimers.push(setTimeout(function () {
+        if (aborted()) {
+          clearMcpPickTimers();
+          finish(false);
+          return;
+        }
+        if (typeof hasBlockingDialog === 'function' && hasBlockingDialog()) {
+          clearMcpPickTimers();
+          stripDegradedMcpTail(ed, beforeText, prefix + '@');
+          finish(false);
+          return;
+        }
+        if (trySelectOfficialMcpMention()) {
+          clearMcpPickTimers();
+          syncMcpChip();
+          finish(true);
+          return;
+        }
+        // Filter the open @-mentions panel by inserting the connector name
+        insertTextIntoEditor(ed, MCP_CONNECTOR_NAME);
+        syncMcpChip();
+        var delays = [90, 200, 360, 560];
+        for (var i = 0; i < delays.length; i++) {
+          (function (idx) {
+            mcpPickTimers.push(setTimeout(function () {
+              if (finished || aborted()) {
+                clearMcpPickTimers();
+                finish(false);
+                return;
+              }
+              if (typeof hasBlockingDialog === 'function' && hasBlockingDialog()) {
+                clearMcpPickTimers();
+                stripDegradedMcpTail(ed, beforeText, prefix + '@' + MCP_CONNECTOR_NAME);
+                finish(false);
+                return;
+              }
+              if (trySelectOfficialMcpMention()) {
+                clearMcpPickTimers();
+                syncMcpChip();
+                finish(true);
+                return;
+              }
+              if (idx === delays.length - 1) {
+                clearMcpPickTimers();
+                var mountedNow = isMcpAlreadyMounted(ed);
+                if (!mountedNow) {
+                  // MF-08: Strip ONLY the newly appended tail without wiping pre-existing draft!
+                  stripDegradedMcpTail(ed, beforeText, prefix + '@' + MCP_CONNECTOR_NAME);
+                }
+                syncMcpChip();
+                finish(mountedNow);
+              }
+            }, delays[idx]));
+          })(i);
+        }
+      }, 120));
+    }
+
+    // MF-08: Clear any leftover open attach menu overlay before typing '@' so #at-mentions-v2-panel is not obstructed.
+    var openMenu = document.querySelector(DOM_REG.OVERLAY_PANE + ' [role="menu"], ' + DOM_REG.OVERLAY_PANE + ' [role="menuitem"]');
+    if (openMenu && typeof closeOpenAttachMenu === 'function') {
+      closeOpenAttachMenu();
+      clearMcpPickTimers();
+      mcpPickTimers.push(setTimeout(startMountFlow, 120));
+    } else {
+      startMountFlow();
+    }
   }
 
   function ensureMcpChip() {

@@ -154,6 +154,8 @@ internal object VideoCompressor {
         name: String,
         mime: String,
         showToast: Boolean = true,
+        preferAvc: Boolean = false,
+        maxTimeoutMs: Long = MAX_TIMEOUT_MS,
         isCancelled: () -> Boolean = { false },
     ): CompressedVideo {
         val original = CompressedVideo(file, name, mime, wasCompressed = false)
@@ -174,6 +176,8 @@ internal object VideoCompressor {
                 meta = meta,
                 showToast = showToast,
                 isCancelled = isCancelled,
+                preferAvc = preferAvc,
+                maxTimeoutMs = maxTimeoutMs,
             ) ?: original
         } catch (t: Throwable) {
             Log.w(TAG, "VideoCompressor.compressFileIfNeeded fallback to original", t)
@@ -219,6 +223,8 @@ internal object VideoCompressor {
         meta: VideoMeta,
         showToast: Boolean = true,
         isCancelled: () -> Boolean,
+        preferAvc: Boolean = false,
+        maxTimeoutMs: Long = MAX_TIMEOUT_MS,
     ): CompressedVideo? {
         val isLong = meta.durationMs > LONG_VIDEO_THRESHOLD_MS
         val targetFps = if (isLong) LONG_VIDEO_FPS else SHORT_VIDEO_FPS
@@ -236,7 +242,7 @@ internal object VideoCompressor {
             targetW = dispW
             targetH = dispH
         }
-        val useHevcFirst = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && hasHardwareHevcEncoder()
+        val useHevcFirst = !preferAvc && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && hasHardwareHevcEncoder()
         val primaryMime = if (useHevcFirst) MimeTypes.VIDEO_H265 else MimeTypes.VIDEO_H264
         val primaryBitrate = when {
             isLong && useHevcFirst -> LONG_HEVC_BITRATE
@@ -261,7 +267,8 @@ internal object VideoCompressor {
             return null
         }
 
-        val timeoutMs = ((meta.durationMs * 1.6).toLong().coerceAtLeast(MIN_TIMEOUT_MS)).coerceAtMost(MAX_TIMEOUT_MS)
+        val baseTimeout = ((meta.durationMs * 1.6).toLong().coerceAtLeast(MIN_TIMEOUT_MS)).coerceAtMost(MAX_TIMEOUT_MS)
+        val timeoutMs = baseTimeout.coerceAtMost(maxTimeoutMs.coerceAtLeast(15_000L))
         val baseName = srcName.substringBeforeLast('.').ifBlank { "video" }
             .replace(Regex("[^A-Za-z0-9_\\-\\u4e00-\\u9fa5]"), "_")
             .take(44)

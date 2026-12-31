@@ -301,6 +301,49 @@ internal class WebAppBridge(
         if (BuildConfig.EXPERIMENTAL) Log.d(TAG, "bridge: $msg")
     }
 
+    /** Reports that JS overlay attachment menu fallback failed and was aborted cleanly. */
+    @JavascriptInterface
+    fun onOverlayUploadFailed(reason: String?) {
+        val safeReason = reason?.take(64).orEmpty()
+        activity.runOnUiThread {
+            if (hostWebView === activity.webViewOrNull && hostAllowed()) {
+                activity.onJsOverlayUploadFailed(safeReason)
+            }
+        }
+    }
+
+    /** Reports completion or failure of a streaming FileChooser pre-upload from JS. */
+    @JavascriptInterface
+    fun onPreuploadStreamDone(uploadKey: Long, ok: Boolean, detail: String?) {
+        val safeDetail = detail?.take(64).orEmpty()
+        activity.runOnUiThread {
+            if (hostWebView === activity.webViewOrNull && hostAllowed()) {
+                activity.onJsPreuploadStreamDone(uploadKey, ok, safeDetail)
+            }
+        }
+    }
+
+    /** Reports that MCP connector auto-mount degraded and auto-send was aborted to protect draft. */
+    @JavascriptInterface
+    fun onMcpMountDegraded() {
+        activity.runOnUiThread {
+            if (hostWebView === activity.webViewOrNull && hostAllowed()) {
+                activity.onJsMcpMountDegraded()
+            }
+        }
+    }
+
+    /** Requests a trusted native touch tap on the main WebView (e.g. to open FileChooser under Chromium 133 TransientUserActivation). */
+    @JavascriptInterface
+    fun onRequestNativeTapAt(cssX: Float, cssY: Float) {
+        if (!cssX.isFinite() || !cssY.isFinite()) return
+        activity.runOnUiThread {
+            if (hostWebView === activity.webViewOrNull && hostAllowed() && isGeminiHomeUrl(hostWebView.url)) {
+                activity.onJsRequestNativeTapAt(cssX, cssY)
+            }
+        }
+    }
+
     companion object {
         /** The name pages see: `window.AndroidBridge`. */
         const val NAME = "AndroidBridge"

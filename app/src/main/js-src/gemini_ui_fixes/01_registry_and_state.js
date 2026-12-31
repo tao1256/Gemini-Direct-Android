@@ -94,7 +94,14 @@
     DIALOG_EXCLUDE: '[role="dialog"], [role="alertdialog"], mat-dialog-container, mcp-permission',
     DIALOG_EXCLUDE_MCP: '[role="dialog"], [role="alertdialog"], mat-dialog-container, mcp-permission, [data-test-id*="mcp"]',
     FILE_INPUT_EXCLUDE: 'header, nav, #gb, [role="dialog"], [role="alertdialog"], mat-dialog-container',
-    MENU_ITEM: '[role="menuitem"], .cdk-overlay-pane button, [role="menu"] button'
+    MENU_ITEM: '[role="menuitem"], .cdk-overlay-pane button, [role="menu"] button',
+    // 7. Local file upload menu trigger test-ids
+    UPLOAD_FILE_MENU_TEST_IDS: [
+      'local-images-files-uploader-button',
+      'upload-file-button',
+      'upload-files-button',
+      'file-upload-button'
+    ]
   };
 
   var I18N_REG = {
@@ -109,12 +116,102 @@
     KNOWN_THINKING_NAME: /^(最小|极低|低|中|高|极高|Minimal|Low|Medium|High|Max)$/i,
     SEND_HINT: /(发送|提交|Send|Submit)/i,
     NON_COMPOSER_ACTION: /(允许|拒绝|Allow|Deny|发送|Send|停止|Stop)/i,
-    MCP_MENTION_EXCLUDE: /(允许|拒绝|始终|Allow|Deny|Always|Send|发送)/i
+    MCP_MENTION_EXCLUDE: /(允许|拒绝|始终|Allow|Deny|Always|Send|发送)/i,
+    UPLOAD_FILE_MENU_EXACT_LABELS: [
+      '文件', '上传文件', '从设备上传', '从电脑上传', '本地文件',
+      '檔案', '上傳檔案', '從裝置上傳', '從電腦上傳', '本機檔案',
+      'files', 'file', 'upload files', 'upload file', 'upload from device', 'upload from computer'
+    ],
+    UPLOAD_FILE_MENU_EXCLUDE_KEYWORDS: [
+      '相机', '拍照', '相册', '图片库', 'google 相册', '云端硬盘', '云盘', '导入代码', '代码库', '连接器', '生成图片', 'notebook',
+      '相機', '相簿', 'google 相簿', '雲端硬碟', '匯入程式碼', '程式碼庫', '連接器',
+      'camera', 'gallery', 'photos', 'google photos', 'drive', 'google drive', 'github', 'import code', 'repository', 'mcp', 'connector',
+      '允许', '拒绝', 'allow', 'deny'
+    ]
   };
 
   // Unique history-node predicate (replaces four duplicated copies).
   function isInsideHistory(el) {
     return !!(el && el.closest && el.closest(DOM_REG.HISTORY_EXCLUDE));
+  }
+
+  function isVisibleElement(el) {
+    if (!el || !el.getBoundingClientRect) return false;
+    try {
+      var st = window.getComputedStyle(el);
+      if (!st || st.display === 'none' || st.visibility === 'hidden' || st.opacity === '0') return false;
+      var r = el.getBoundingClientRect();
+      return r.width > 1 && r.height > 1;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function isInsideBlockingDialog(el) {
+    if (!el || !el.closest) return false;
+    return !!(el.closest(DOM_REG.BLOCKING_DIALOG) || el.closest(DOM_REG.DIALOG_EXCLUDE_MCP));
+  }
+
+  // Strip <mat-icon> ligatures (e.g. "attach_file 文件" -> "文件") in pure ES5.
+  function getSanitizedControlText(el) {
+    if (!el) return '';
+    try {
+      var clone = el.cloneNode(true);
+      var icons = clone.querySelectorAll('mat-icon, .mat-icon, .material-icons, .material-symbols-outlined, .google-symbols, svg, [aria-hidden="true"]');
+      for (var i = 0; i < icons.length; i++) {
+        if (icons[i] && icons[i].parentNode) {
+          icons[i].parentNode.removeChild(icons[i]);
+        }
+      }
+      var raw = (clone.textContent || clone.innerText || '');
+      return raw.replace(/\s+/g, ' ').replace(/^\s+|\s+$/g, '');
+    } catch (e) {
+      return (el.textContent || '').replace(/\s+/g, ' ').replace(/^\s+|\s+$/g, '');
+    }
+  }
+
+  function isExcludedUploadMenuLabel(normalizedLower) {
+    if (!normalizedLower) return true;
+    var list = I18N_REG.UPLOAD_FILE_MENU_EXCLUDE_KEYWORDS;
+    for (var i = 0; i < list.length; i++) {
+      if (normalizedLower.indexOf(list[i]) !== -1) return true;
+    }
+    if (typeof MCP_CONNECTOR_NAME === 'string' && MCP_CONNECTOR_NAME) {
+      var mcpLower = MCP_CONNECTOR_NAME.replace(/^\s+|\s+$/g, '').toLowerCase();
+      if (mcpLower && normalizedLower.indexOf(mcpLower) !== -1) return true;
+    }
+    return false;
+  }
+
+  function isLocalFileUploadMenuItem(el) {
+    if (!el || !isVisibleElement(el)) return false;
+    if (el.id === MCP_CHIP_ID) return false;
+    if (isInsideHistory(el) || isInsideBlockingDialog(el)) return false;
+    var inMenuContainer = !!(el.closest && (el.closest(DOM_REG.OVERLAY_PANE) || el.closest('[role="menu"]'))) ||
+      el.getAttribute('role') === 'menuitem';
+    if (!inMenuContainer) return false;
+
+    var testId = (el.getAttribute('data-test-id') || '').toLowerCase();
+    var aria = (el.getAttribute('aria-label') || '').replace(/\s+/g, ' ').replace(/^\s+|\s+$/g, '').toLowerCase();
+    var cleanText = getSanitizedControlText(el).toLowerCase();
+
+    if (cleanText.length > 90) return false;
+    if (isExcludedUploadMenuLabel(cleanText) || (aria && isExcludedUploadMenuLabel(aria))) {
+      return false;
+    }
+    for (var i = 0; i < DOM_REG.UPLOAD_FILE_MENU_TEST_IDS.length; i++) {
+      if (testId === DOM_REG.UPLOAD_FILE_MENU_TEST_IDS[i]) return true;
+    }
+    for (var j = 0; j < I18N_REG.UPLOAD_FILE_MENU_EXACT_LABELS.length; j++) {
+      var lbl = I18N_REG.UPLOAD_FILE_MENU_EXACT_LABELS[j];
+      if (cleanText === lbl || aria === lbl) return true;
+    }
+    if (cleanText.indexOf('上传文件') === 0 || cleanText.indexOf('上傳檔案') === 0 || cleanText.indexOf('upload file') === 0 ||
+        aria.indexOf('上传文件') === 0 || aria.indexOf('上傳檔案') === 0 || aria.indexOf('upload file') === 0 ||
+        aria.indexOf('files.') === 0 || aria.indexOf('files,') === 0 || aria.indexOf('files ') === 0) {
+      return true;
+    }
+    return false;
   }
 
   // ── Minimal route-level self-healing circuit breaker (MF-08 + SF-07) ──
