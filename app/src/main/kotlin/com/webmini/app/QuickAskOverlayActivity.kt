@@ -1665,40 +1665,30 @@ class QuickAskOverlayActivity : Activity() {
             }
         }
 
-        // One-tap "再拍一张" tile right at the end of the strip (while under the 10-file Gemini limit)
+        // One-tap "添加" tile right at the end of the strip (while under the 10-file Gemini limit)
         if (attachments.size < MAX_ATTACHMENTS) {
-            val addCamTile = LinearLayout(this).apply {
+            val addMoreTile = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
                 setBackgroundResource(R.drawable.bg_quick_overlay_card)
                 elevation = 6f * d
                 isClickable = true
-                isLongClickable = true
-                contentDescription = "再拍一张，长按拍视频"
+                isFocusable = true
+                contentDescription = "继续添加附件"
                 layoutParams = LinearLayout.LayoutParams(thumbSize, thumbSize).apply {
                     marginStart = (8 * d).toInt()
                 }
                 setOnClickListener {
-                    setAttachMenuVisible(false)
-                    initialPrewarmFired = true
-                    WebViewPrewarmer.keepAlive(applicationContext)
-                    launchCameraCapture()
-                }
-                setOnLongClickListener {
-                    it.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                    setAttachMenuVisible(false)
-                    initialPrewarmFired = true
-                    WebViewPrewarmer.keepAlive(applicationContext)
-                    launchVideoCapture()
-                    true
+                    if (modelMenuOpen) setModelMenuVisible(false, animate = false)
+                    setAttachMenuVisible(!attachMenuOpen)
                 }
             }
-            val camIcon = ImageView(this).apply {
-                setImageResource(R.drawable.ic_opt_camera)
-                layoutParams = LinearLayout.LayoutParams((19 * d).toInt(), (19 * d).toInt())
+            val addIcon = ImageView(this).apply {
+                setImageResource(R.drawable.ic_widget_attach)
+                layoutParams = LinearLayout.LayoutParams((20 * d).toInt(), (20 * d).toInt())
             }
-            val camLabel = TextView(this).apply {
-                text = "再拍"
+            val addLabel = TextView(this).apply {
+                text = "添加"
                 textSize = 11f
                 setTextColor(hintColor)
                 layoutParams = LinearLayout.LayoutParams(
@@ -1708,9 +1698,9 @@ class QuickAskOverlayActivity : Activity() {
                     topMargin = (2 * d).toInt()
                 }
             }
-            addCamTile.addView(camIcon)
-            addCamTile.addView(camLabel)
-            attachList.addView(addCamTile)
+            addMoreTile.addView(addIcon)
+            addMoreTile.addView(addLabel)
+            attachList.addView(addMoreTile)
         }
 
         attachScroll.post {
