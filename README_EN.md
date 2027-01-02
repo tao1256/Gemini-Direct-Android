@@ -139,7 +139,11 @@ See [BUILD.md](BUILD.md) and [CONTRIBUTING.md](CONTRIBUTING.md).
 ### ⭐ Found this useful? Give it a Star!
 
 <a href="https://star-history.com/#tao1256/Gemini-Direct-Android&Date">
-  <img src="https://api.star-history.com/svg?repos=tao1256/Gemini-Direct-Android&type=Date" width="520" alt="Star History Chart">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=tao1256/Gemini-Direct-Android&type=Date&theme=dark" />
+    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=tao1256/Gemini-Direct-Android&type=Date" />
+    <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=tao1256/Gemini-Direct-Android&type=Date" width="520" />
+  </picture>
 </a>
 
 <br><br>
